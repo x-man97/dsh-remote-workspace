@@ -421,7 +421,10 @@ export function WorkspacesView(props: {
           const connected = status.state === 'connected'
           const overlayOpen = props.overlayMachineIds.includes(machine.id)
           const externalUrl = props.externalUrls[machine.id]
-          const metaParts = [`${machine.user}@${machine.host}:${machine.port}`]
+          const metaParts =
+            machine.source === 'wsl'
+              ? [t('machine.wslMeta', { distro: machine.distro ?? machine.name })]
+              : [`${machine.user}@${machine.host}:${machine.port}`]
           if (status.localPort !== undefined && status.remotePort !== undefined) {
             metaParts.push(t('machine.localToRemote', { local: status.localPort, remote: status.remotePort }))
           }
@@ -446,7 +449,13 @@ export function WorkspacesView(props: {
                     <span className="drw-badge" data-tone={stateTone(status.state)}>
                       {t(STATE_KEY[status.state])}
                     </span>
-                    <span className="drw-badge">{machine.source === 'ssh-config' ? '~/.ssh/config' : t('machine.manual')}</span>
+                    <span className="drw-badge">
+                      {machine.source === 'ssh-config'
+                        ? '~/.ssh/config'
+                        : machine.source === 'wsl'
+                          ? t('machine.wslBadge')
+                          : t('machine.manual')}
+                    </span>
                     {overlayOpen && <span className="drw-badge" data-tone="accent">{t('machine.tabOpen')}</span>}
                   </div>
                   <div className="drw-card-meta">{metaParts.join(' · ')}</div>

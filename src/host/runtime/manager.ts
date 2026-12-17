@@ -1,9 +1,11 @@
-import { posix } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { posix, join } from 'node:path'
 
 import type { CredentialMode, Settings } from '../../shared/types.js'
 import { REMOTE_NODE_VERSION } from '../../shared/types.js'
 import type { Translator } from '../i18n.js'
-import type { SshTransport } from '../ssh/transport.js'
+import type { RemoteTransport } from '../transport.js'
 import { nodeSatisfies, shq } from '../util.js'
 
 export interface RemotePaths {
@@ -60,8 +62,24 @@ export interface RemoteProbe {
   hasTar: boolean
 }
 
-export async function probeRemote(transport: SshTransport, t: Translator): Promise<RemoteProbe> {
+/** WSL appends Windows PATH entries (/mnt/c/...); drop them so probes never pick Windows .exe tools. */
+const PROBE_PATH_SANITIZE = [
+  'CLEAN_PATH=""',
+  'IFS_OLD="$IFS"',
+  'IFS=:',
+  'for drw_dir in $PATH; do',
+  '  case "$drw_dir" in',
+  '    /mnt/[a-zA-Z]|/mnt/[a-zA-Z]/*) ;;',
+  '    *) if [ -z "$CLEAN_PATH" ]; then CLEAN_PATH="$drw_dir"; else CLEAN_PATH="$CLEAN_PATH:$drw_dir"; fi ;;',
+  '  esac',
+  'done',
+  'IFS="$IFS_OLD"',
+  'export PATH="$CLEAN_PATH"',
+].join('\n')
+
+export async function probeRemote(transport: RemoteTransport, t: Translator): Promise<RemoteProbe> {
   const script = [
+    PROBE_PATH_SANITIZE,
     'echo "OS=$(uname -s 2>/dev/null || true)"',
     'echo "ARCH=$(uname -m 2>/dev/null || true)"',
     'NODE_BIN=$(command -v node 2>/dev/null || true); echo "NODE_BIN=$NODE_BIN"',
@@ -69,7 +87,7 @@ export async function probeRemote(transport: SshTransport, t: Translator): Promi
     'NPM_BIN=$(command -v npm 2>/dev/null || true); echo "NPM_BIN=$NPM_BIN"',
     'echo "CURL=$(command -v curl 2>/dev/null || true)"',
     'echo "TAR=$(command -v tar 2>/dev/null || true)"',
-  ].join('; ')
+  ].join('\n')
   const result = await transport.exec(script, { timeoutMs: 30000 })
   const values: Record<string, string> = {}
   for (const line of result.stdout.split(/\r?\n/)) {
@@ -111,14 +129,155 @@ function pathExport(rt: Pick<RemoteRuntime, 'runtimeBinDir' | 'nodeBinDir'>): st
   return `export PATH=${shq(rt.runtimeBinDir)}:${shq(rt.nodeBinDir)}:/usr/local/bin:/usr/bin:/bin:"$PATH"; `
 }
 
+export interface NodeRuntime {
+  nodePath: string
+  nodeBinDir: string
+  npmCommand: string
+  nodeSource: 'system' | 'managed'
+}
+
+export interface EnsureNodeOptions {
+  proxyUrl?: string
+  npmRegistry?: string
+  log: (line: string) => void
+  t: Translator
+  /** Download the Node archive on the local machine and upload it instead of using curl on the remote. */
+  localDownload?: boolean
+  /** Set false to suppress "reuse Node" logs (early relay-node preparation for WSL). */
+  logReuse?: boolean
+}
+
+async function downloadArchiveLocally(url: string, dest: string, timeoutMs: number): Promise<void> {
+  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  writeFileSync(dest, Buffer.from(await response.arrayBuffer()))
+}
+
+/** Ensure a DSH-compatible Node (system or managed download) exists inside the remote. */
+export async function ensureNode(
+  transport: RemoteTransport,
+  paths: RemotePaths,
+  probe: RemoteProbe,
+  options: EnsureNodeOptions,
+): Promise<NodeRuntime> {
+  const { t } = options
+  const satisfies = nodeSatisfies()
+  const proxyUrl = options.proxyUrl
+  const netLabel = proxyUrl === undefined ? t('network.direct') : t('runtime.net.viaTunnel')
+  const proxyPrefix =
+    proxyUrl === undefined
+      ? ''
+      : 'env ' +
+        [
+          `http_proxy=${shq(proxyUrl)}`,
+          `https_proxy=${shq(proxyUrl)}`,
+          `HTTP_PROXY=${shq(proxyUrl)}`,
+          `HTTPS_PROXY=${shq(proxyUrl)}`,
+          `ALL_PROXY=${shq(proxyUrl)}`,
+          `all_proxy=${shq(proxyUrl)}`,
+          `NO_PROXY=${shq('127.0.0.1,localhost,::1')}`,
+          `no_proxy=${shq('127.0.0.1,localhost,::1')}`,
+          `npm_config_proxy=${shq(proxyUrl)}`,
+          `npm_config_https_proxy=${shq(proxyUrl)}`,
+        ].join(' ') +
+        ' '
+  if (probe.systemNode !== undefined && probe.systemNpm !== undefined && satisfies(probe.systemNode.version)) {
+    if (options.logReuse !== false) {
+      options.log(t('runtime.log.reuseNode', { version: probe.systemNode.version, path: probe.systemNode.path }))
+    }
+    return {
+      nodePath: probe.systemNode.path,
+      nodeBinDir: probe.systemNode.binDir,
+      npmCommand: shq(probe.systemNpm),
+      nodeSource: 'system',
+    }
+  }
+  const os = probe.os === 'Darwin' ? 'darwin' : 'linux'
+  const nodeDirName = `node-v${REMOTE_NODE_VERSION}-${os}-${probe.arch}`
+  const nodeDir = posix.join(paths.runtimeDir, nodeDirName)
+  const nodePath = posix.join(nodeDir, 'bin', 'node')
+  const nodeBinDir = posix.join(nodeDir, 'bin')
+  let installed = false
+  const check = await transport.exec(`test -x ${shq(nodePath)} && ${shq(nodePath)} -v 2>/dev/null || true`, { timeoutMs: 30000 })
+  if (satisfies(check.stdout)) installed = true
+  if (!installed) {
+    if (options.localDownload !== true && !probe.hasCurl) {
+      throw new Error(t('runtime.error.noCompatibleNode', { version: REMOTE_NODE_VERSION }))
+    }
+    const ext = os === 'darwin' ? 'tar.gz' : 'tar.xz'
+    const file = `${nodeDirName}.${ext}`
+    const url1 = `https://nodejs.org/dist/v${REMOTE_NODE_VERSION}/${file}`
+    const url2 = `https://npmmirror.com/mirrors/node/v${REMOTE_NODE_VERSION}/${file}`
+    options.log(t('runtime.log.downloadNode', { version: REMOTE_NODE_VERSION, os: probe.os, arch: probe.arch, network: netLabel }))
+    const archive = posix.join(paths.runtimeDir, `.node-download.${ext}`)
+    if (options.localDownload === true) {
+      const tmpDir = mkdtempSync(join(tmpdir(), 'drw-node-'))
+      const localArchive = join(tmpDir, file)
+      try {
+        let lastError: unknown
+        let downloaded = false
+        for (const url of [url1, url2]) {
+          try {
+            await downloadArchiveLocally(url, localArchive, 420000)
+            downloaded = true
+            break
+          } catch (error) {
+            lastError = error
+          }
+        }
+        if (!downloaded) {
+          throw new Error(
+            t('runtime.error.downloadNodeFailed', {
+              message: lastError instanceof Error ? lastError.message : String(lastError),
+            }),
+          )
+        }
+        await transport.execChecked(`mkdir -p ${shq(paths.runtimeDir)}`, { timeoutMs: 30000 })
+        const sftp = await transport.sftp()
+        await sftp.putFile(localArchive, archive, 0o600)
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true })
+      }
+      const script = [
+        `mkdir -p ${shq(paths.runtimeDir)}`,
+        `cd ${shq(paths.runtimeDir)}`,
+        `tar -xf ${shq(archive)} -C ${shq(paths.runtimeDir)}`,
+        `rm -f ${shq(archive)}`,
+        `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
+      ].join(' && ')
+      await transport.execChecked(script, { timeoutMs: 600000 })
+      options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
+    } else {
+      const script = [
+        `mkdir -p ${shq(paths.runtimeDir)}`,
+        `cd ${shq(paths.runtimeDir)}`,
+        `if ! ${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url1)}; then ` +
+          `${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url2)}; fi`,
+        `tar -xf ${shq(archive)} -C ${shq(paths.runtimeDir)}`,
+        `rm -f ${shq(archive)}`,
+        `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
+      ].join(' && ')
+      await transport.execChecked(script, { timeoutMs: 600000 })
+      options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
+    }
+  } else if (options.logReuse !== false) {
+    options.log(t('runtime.log.reuseManagedNode', { dir: nodeDir }))
+  }
+  return {
+    nodePath,
+    nodeBinDir,
+    npmCommand: `${shq(nodePath)} ${shq(posix.join(nodeDir, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))}`,
+    nodeSource: 'managed',
+  }
+}
+
 export async function ensureRuntime(
-  transport: SshTransport,
+  transport: RemoteTransport,
   paths: RemotePaths,
   probe: RemoteProbe,
   options: { pnpmVersion: string; log: (line: string) => void; proxyUrl?: string; npmRegistry?: string; t: Translator },
 ): Promise<RemoteRuntime> {
   const { t } = options
-  const satisfies = nodeSatisfies()
   const proxyUrl = options.proxyUrl
   const netLabel = proxyUrl === undefined ? t('network.direct') : t('runtime.net.viaTunnel')
   const registry = options.npmRegistry?.trim() ?? ''
@@ -141,50 +300,14 @@ export async function ensureRuntime(
           `npm_config_https_proxy=${shq(proxyUrl)}`,
         ].join(' ') +
         ' '
-  let nodeSource: 'system' | 'managed' = 'system'
-  let nodePath: string
-  let nodeBinDir: string
-  let npmCommand: string
-
-  if (probe.systemNode !== undefined && probe.systemNpm !== undefined && satisfies(probe.systemNode.version)) {
-    nodePath = probe.systemNode.path
-    nodeBinDir = probe.systemNode.binDir
-    npmCommand = shq(probe.systemNpm)
-    options.log(t('runtime.log.reuseNode', { version: probe.systemNode.version, path: nodePath }))
-  } else {
-    nodeSource = 'managed'
-    const os = probe.os === 'Darwin' ? 'darwin' : 'linux'
-    const nodeDirName = `node-v${REMOTE_NODE_VERSION}-${os}-${probe.arch}`
-    const nodeDir = posix.join(paths.runtimeDir, nodeDirName)
-    nodePath = posix.join(nodeDir, 'bin', 'node')
-    nodeBinDir = posix.join(nodeDir, 'bin')
-    let installed = false
-    const check = await transport.exec(`test -x ${shq(nodePath)} && ${shq(nodePath)} -v 2>/dev/null || true`, { timeoutMs: 30000 })
-    if (satisfies(check.stdout)) installed = true
-    if (!installed) {
-      if (!probe.hasCurl) throw new Error(t('runtime.error.noCompatibleNode', { version: REMOTE_NODE_VERSION }))
-      const ext = os === 'darwin' ? 'tar.gz' : 'tar.xz'
-      const file = `${nodeDirName}.${ext}`
-      const url1 = `https://nodejs.org/dist/v${REMOTE_NODE_VERSION}/${file}`
-      const url2 = `https://npmmirror.com/mirrors/node/v${REMOTE_NODE_VERSION}/${file}`
-      options.log(t('runtime.log.downloadNode', { version: REMOTE_NODE_VERSION, os: probe.os, arch: probe.arch, network: netLabel }))
-      const archive = posix.join(paths.runtimeDir, `.node-download.${ext}`)
-      const script = [
-        `mkdir -p ${shq(paths.runtimeDir)}`,
-        `cd ${shq(paths.runtimeDir)}`,
-        `if ! ${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url1)}; then ` +
-          `${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url2)}; fi`,
-        `tar -xf ${shq(archive)} -C ${shq(paths.runtimeDir)}`,
-        `rm -f ${shq(archive)}`,
-        `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
-      ].join(' && ')
-      await transport.execChecked(script, { timeoutMs: 600000 })
-      options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
-    } else {
-      options.log(t('runtime.log.reuseManagedNode', { dir: nodeDir }))
-    }
-    npmCommand = `${shq(nodePath)} ${shq(posix.join(nodeDir, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))}`
-  }
+  const node = await ensureNode(transport, paths, probe, {
+    ...(proxyUrl === undefined ? {} : { proxyUrl }),
+    ...(options.npmRegistry === undefined ? {} : { npmRegistry: options.npmRegistry }),
+    ...(transport.kind === 'wsl' && !probe.hasCurl ? { localDownload: true } : {}),
+    log: options.log,
+    t,
+  })
+  const { nodePath, nodeBinDir, npmCommand } = node
 
   const appDir = posix.join(paths.runtimeDir, `dsh-${paths.dshVersion}`)
   const dshBin = posix.join(appDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
@@ -244,12 +367,12 @@ export async function ensureRuntime(
     dshBin,
     pnpmWrapper,
     runtimeBinDir,
-    nodeSource,
+    nodeSource: node.nodeSource,
   }
 }
 
 export async function ensureProfile(
-  transport: SshTransport,
+  transport: RemoteTransport,
   paths: RemotePaths,
   rt: RemoteRuntime,
   log: (line: string) => void,
@@ -303,7 +426,7 @@ export interface RunInfo {
   credentialPlaceholderToken?: string
 }
 
-export async function readRunInfo(transport: SshTransport, paths: RemotePaths): Promise<RunInfo | undefined> {
+export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths): Promise<RunInfo | undefined> {
   try {
     const sftp = await transport.sftp()
     const raw = await sftp.readFile(paths.runFile)
@@ -344,7 +467,7 @@ export async function readRunInfo(transport: SshTransport, paths: RemotePaths): 
   }
 }
 
-export async function isPidAlive(transport: SshTransport, pid: number): Promise<boolean> {
+export async function isPidAlive(transport: RemoteTransport, pid: number): Promise<boolean> {
   try {
     const result = await transport.exec(`kill -0 ${pid} 2>/dev/null && echo YES || echo NO`, { timeoutMs: 15000 })
     return result.stdout.includes('YES')
@@ -354,7 +477,7 @@ export async function isPidAlive(transport: SshTransport, pid: number): Promise<
 }
 
 export async function startRuntime(
-  transport: SshTransport,
+  transport: RemoteTransport,
   paths: RemotePaths,
   rt: RemoteRuntime,
   localPort: number,
@@ -456,7 +579,7 @@ export async function startRuntime(
   return info
 }
 
-export async function stopRuntime(transport: SshTransport, paths: RemotePaths): Promise<boolean> {
+export async function stopRuntime(transport: RemoteTransport, paths: RemotePaths): Promise<boolean> {
   const run = await readRunInfo(transport, paths)
   if (run === undefined) return false
   const script = [

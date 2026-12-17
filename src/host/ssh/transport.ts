@@ -7,27 +7,26 @@ import type { ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2'
 import ssh2 from 'ssh2'
 
 import type { Translator } from '../i18n.js'
+import type {
+  ExecOptions,
+  ExecResult,
+  RemoteChannel,
+  RemoteDirEntry,
+  RemoteFs,
+  RemoteStat,
+  RemoteTransport,
+} from '../transport.js'
 import { expandTilde } from '../util.js'
 
 const { Client } = ssh2
+
+export type { ExecOptions, ExecResult }
 
 export interface SshTarget {
   host: string
   port: number
   user: string
   identityFile?: string
-}
-
-export interface ExecResult {
-  code: number
-  stdout: string
-  stderr: string
-  timedOut: boolean
-}
-
-export interface ExecOptions {
-  timeoutMs?: number
-  maxBytes?: number
 }
 
 const DEFAULT_IDENTITY_FILES = ['id_ed25519', 'id_ecdsa', 'id_rsa']
@@ -46,7 +45,7 @@ function findPrivateKey(identityFile: string | undefined): { key?: Buffer; file?
   return {}
 }
 
-export class SftpFs {
+export class SftpFs implements RemoteFs {
   constructor(private readonly sftp: SFTPWrapper) {}
 
   readFile(path: string): Promise<Buffer> {
@@ -61,7 +60,7 @@ export class SftpFs {
     })
   }
 
-  stat(path: string): Promise<{ size: number; mtime: number; isDirectory: boolean; isFile: boolean } | undefined> {
+  stat(path: string): Promise<RemoteStat | undefined> {
     return new Promise((resolve, reject) => {
       this.sftp.stat(path, (error, stats) => {
         if (error) {
@@ -80,7 +79,7 @@ export class SftpFs {
     })
   }
 
-  readdir(path: string): Promise<{ name: string; isDirectory: boolean; size: number }[]> {
+  readdir(path: string): Promise<RemoteDirEntry[]> {
     return new Promise((resolve, reject) => {
       this.sftp.readdir(path, (error, list) => {
         if (error) {
@@ -140,7 +139,8 @@ export class SftpFs {
   }
 }
 
-export class SshTransport {
+export class SshTransport implements RemoteTransport {
+  readonly kind = 'ssh' as const
   private closed = false
   private sftpPromise: Promise<SftpFs> | undefined
   private readonly reverseListeners = new Map<number, (info: { destPort?: number }, accept: () => ClientChannel, rejectConnection: () => void) => void>()
@@ -307,11 +307,11 @@ export class SshTransport {
     return this.sftpPromise
   }
 
-  forwardOut(remoteHost: string, remotePort: number): Promise<ClientChannel> {
+  forwardOut(remoteHost: string, remotePort: number): Promise<RemoteChannel> {
     return new Promise((resolve, reject) => {
       this.conn.forwardOut('127.0.0.1', 0, remoteHost, remotePort, (error, channel) => {
         if (error !== undefined && error !== null) reject(new Error(this.t('ssh.error.forwardFailed', { message: error.message })))
-        else resolve(channel)
+        else resolve(channel as unknown as RemoteChannel)
       })
     })
   }
@@ -320,7 +320,7 @@ export class SshTransport {
    * Ask the SSH server to listen on remoteAddress:remotePort and hand each incoming channel
    * to `onConnect` (reverse tunnel, e.g. routing remote pnpm traffic to a local proxy).
    */
-  forwardIn(remoteAddress: string, remotePort: number, onConnect: (channel: ClientChannel) => void): Promise<number> {
+  forwardIn(remoteAddress: string, remotePort: number, onConnect: (channel: RemoteChannel) => void): Promise<number> {
     return new Promise((resolve, reject) => {
       let bound = remotePort
       const listener = (
@@ -339,7 +339,7 @@ export class SshTransport {
           rejectConnection()
           return
         }
-        onConnect(channel)
+        onConnect(channel as unknown as RemoteChannel)
       }
       this.conn.on('tcp connection', listener as never)
       this.conn.forwardIn(remoteAddress, remotePort, (error: Error | undefined, port: number) => {

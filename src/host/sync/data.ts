@@ -6,7 +6,7 @@ import type { ConflictPolicy, DataFilePreview } from '../../shared/types.js'
 import type { Translator } from '../i18n.js'
 import type { HostPaths } from '../paths.js'
 import type { RemotePaths } from '../runtime/manager.js'
-import type { SshTransport } from '../ssh/transport.js'
+import type { RemoteFs, RemoteTransport } from '../transport.js'
 import { mkdirp } from './config.js'
 import { snapshotSqlite } from './sqlite.js'
 
@@ -170,7 +170,7 @@ export interface DataSyncSummary {
 }
 
 async function backupRemoteFile(
-  sftp: Awaited<ReturnType<SshTransport['sftp']>>,
+  sftp: RemoteFs,
   remotePath: string,
   backupPath: string,
   log: (line: string) => void,
@@ -186,7 +186,7 @@ async function backupRemoteFile(
 }
 
 export async function syncDataToRemote(
-  transport: SshTransport,
+  transport: RemoteTransport,
   paths: RemotePaths,
   packageName: string,
   roots: LocalDataRoot[],
@@ -276,7 +276,7 @@ export async function syncDataToRemote(
 }
 
 async function replaceRemoteFile(
-  sftp: Awaited<ReturnType<SshTransport['sftp']>>,
+  sftp: RemoteFs,
   tmpRemote: string,
   target: string,
 ): Promise<void> {

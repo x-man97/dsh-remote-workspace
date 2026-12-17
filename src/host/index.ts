@@ -1,7 +1,7 @@
 import { registerRoutes } from './routes.js'
 import { RemoteWorkspaceService } from './service.js'
 
-export const name = 'dsh-remote-workspace'
+export const name = '@x-man007/dsh-remote-workspace'
 export const inject: string[] = []
 
 export function apply(ctx: any): void {

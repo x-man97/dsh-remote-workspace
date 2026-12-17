@@ -5,7 +5,7 @@ import { Document, YAMLSeq, isMap, isSeq, parseDocument, stringify } from 'yaml'
 import type { ConfigEntryPreview, ConflictPolicy } from '../../shared/types.js'
 import type { Translator } from '../i18n.js'
 import type { RemotePaths } from '../runtime/manager.js'
-import type { SshTransport } from '../ssh/transport.js'
+import type { RemoteFs, RemoteTransport } from '../transport.js'
 
 export class JsExpr {
   constructor(readonly source: string) {}
@@ -80,7 +80,7 @@ export interface ConfigSyncResult {
  * Default policy keepRemote never overwrites existing remote rows for the package.
  */
 export async function syncConfigToRemote(
-  transport: SshTransport,
+  transport: RemoteTransport,
   paths: RemotePaths,
   packageName: string,
   localEntries: ConfigEntryPreview[],
@@ -161,7 +161,7 @@ export async function syncConfigToRemote(
 
 /** OpenSSH SFTP rename refuses to overwrite; try posix rename, then unlink + rename. */
 export async function replaceRemote(
-  sftp: Awaited<ReturnType<SshTransport['sftp']>>,
+  sftp: RemoteFs,
   tmp: string,
   target: string,
 ): Promise<void> {
@@ -180,7 +180,7 @@ export async function replaceRemote(
   await sftp.rename(tmp, target)
 }
 
-export async function mkdirp(sftp: Awaited<ReturnType<SshTransport['sftp']>>, dir: string, t: Translator): Promise<void> {
+export async function mkdirp(sftp: RemoteFs, dir: string, t: Translator): Promise<void> {
   const parts = dir.split('/').filter((part) => part !== '')
   let current = dir.startsWith('/') ? '' : '.'
   for (const part of parts) {

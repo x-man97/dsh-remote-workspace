@@ -41,6 +41,7 @@ import { listLocalBundles } from './plugins/local.js'
 import { buildPluginRows, normalizeRemoteBundles } from './plugins/remote.js'
 import { RemoteApi, RemoteApiError } from './remote-api/client.js'
 import {
+  ensureNode,
   ensureProfile,
   ensureRuntime,
   isPidAlive,
@@ -58,14 +59,17 @@ import { SshTransport } from './ssh/transport.js'
 import { createLocalStore, normalizeSettings, type LocalStore } from './store.js'
 import { collectDataPlan, packageDataRoots, syncDataToRemote } from './sync/data.js'
 import { readLocalPatchEntries, syncConfigToRemote } from './sync/config.js'
+import type { RemoteTransport } from './transport.js'
 import { allocateLocalPort, Tunnel } from './tunnel/forward.js'
 import { RemoteProxyTunnel } from './tunnel/proxy-tunnel.js'
 import { ReverseForward } from './tunnel/reverse.js'
 import { errorMessage, randomId, shq } from './util.js'
+import { listWslDistros } from './wsl/distros.js'
+import { WslTransport } from './wsl/transport.js'
 
 interface MachineSession {
   status: MachineStatus
-  transport?: SshTransport
+  transport?: RemoteTransport
   proxyTunnel?: RemoteProxyTunnel
   credentialProxy?: LocalCredentialProxy
   credentialForward?: ReverseForward
@@ -163,6 +167,20 @@ export class RemoteWorkspaceService {
       }
     }
     const result: MachineInfo[] = []
+    for (const distro of listWslDistros()) {
+      const id = `wsl:${distro.name}`
+      result.push({
+        id,
+        name: distro.name,
+        host: 'wsl',
+        port: 0,
+        user: '',
+        source: 'wsl',
+        distro: distro.name,
+        ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
+        ...configOf(id),
+      })
+    }
     for (const host of readSshConfigHosts()) {
       const id = `ssh:${host.alias}`
       result.push({
@@ -513,7 +531,10 @@ export class RemoteWorkspaceService {
     this.store.ports.save(ports)
   }
 
-  private async connectTransport(machine: MachineInfo, t: Translator): Promise<SshTransport> {
+  private async connectTransport(machine: MachineInfo, t: Translator): Promise<RemoteTransport> {
+    if (machine.source === 'wsl') {
+      return WslTransport.connect(machine.distro ?? machine.name, t)
+    }
     const knownHosts = this.store.knownHosts.load()
     return SshTransport.connect(
       {
@@ -557,7 +578,8 @@ export class RemoteWorkspaceService {
 
     const settings = this.getSettings()
     const machineCfg = this.machineConfigFor(machineId)
-    const stepSsh = op?.addStep(t('connect.step.ssh'))
+    const isWsl = machine.source === 'wsl'
+    const stepSsh = op?.addStep(isWsl ? t('connect.step.wsl') : t('connect.step.ssh'))
     const stepNetwork = op?.addStep(t('connect.step.network'))
     const stepCredential =
       machineCfg.credentialMode === 'local-proxy' ? op?.addStep(t('connect.step.credential')) : undefined
@@ -565,15 +587,49 @@ export class RemoteWorkspaceService {
     const stepStart = op?.addStep(t('connect.step.start'))
     const stepTunnel = op?.addStep(t('connect.step.tunnel'))
     let tunnel: Tunnel | undefined
-    let transport: SshTransport | undefined
+    let transport: RemoteTransport | undefined
     let credentialProxy: LocalCredentialProxy | undefined
     let credentialForward: ReverseForward | undefined
     try {
       op?.step(stepSsh ?? '', 'running')
       transport = await this.connectTransport(machine, t)
       session.transport = transport
-      op?.step(stepSsh ?? '', 'done', `${machine.user}@${machine.host}:${machine.port}`)
-      op?.log(t('connect.log.sshConnected', { target: `${machine.user}@${machine.host}:${machine.port}` }))
+      if (isWsl) {
+        const distro = machine.distro ?? machine.name
+        op?.step(stepSsh ?? '', 'done', `WSL · ${distro}`)
+        op?.log(t('connect.log.wslConnected', { distro }))
+      } else {
+        op?.step(stepSsh ?? '', 'done', `${machine.user}@${machine.host}:${machine.port}`)
+        op?.log(t('connect.log.sshConnected', { target: `${machine.user}@${machine.host}:${machine.port}` }))
+      }
+
+      const homeResult = await transport.exec('echo "$HOME"', { timeoutMs: 15000 })
+      const remoteHome = homeResult.stdout.trim()
+      if (!remoteHome.startsWith('/')) throw new Error(t('error.remoteHome', { output: remoteHome.slice(0, 120) }))
+      session.remoteHome = remoteHome
+      const dshVersion = settings.dshVersionOverride || this.paths.dshVersion
+      const rpaths = resolveRemotePaths(remoteHome, settings, dshVersion)
+      const probe = await probeRemote(transport, t)
+      op?.log(
+        probe.systemNode === undefined
+          ? t('connect.log.envNoNode', { os: probe.os, arch: probe.arch })
+          : t('connect.log.envWithNode', { os: probe.os, arch: probe.arch, version: probe.systemNode.version }),
+      )
+
+      // WSL reverse tunnels are relayed by an in-distro Node helper; make sure it exists
+      // before the network/credential steps establish their reverse forwards.
+      if (isWsl && (machineCfg.installNetwork === 'tunnel' || machineCfg.credentialMode === 'local-proxy')) {
+        const relayNode = await ensureNode(transport, rpaths, probe, {
+          localDownload: machineCfg.installNetwork === 'tunnel' || !probe.hasCurl,
+          log: (line) => op?.log(line),
+          logReuse: false,
+          t,
+        })
+        transport.configureRelay?.({
+          nodePath: relayNode.nodePath,
+          scriptPath: posix.join(rpaths.runDir, 'wsl-relay.cjs'),
+        })
+      }
 
       // Install network path applies to both runtime provisioning (Node download + DSH npm install)
       // and remote plugin installation (pnpm through the remote DSH process environment).
@@ -615,18 +671,6 @@ export class RemoteWorkspaceService {
 
       op?.step(stepProvision ?? '', 'running')
       this.setStatus(session, 'provisioning')
-      const homeResult = await transport.exec('echo "$HOME"', { timeoutMs: 15000 })
-      const remoteHome = homeResult.stdout.trim()
-      if (!remoteHome.startsWith('/')) throw new Error(t('error.remoteHome', { output: remoteHome.slice(0, 120) }))
-      session.remoteHome = remoteHome
-      const dshVersion = settings.dshVersionOverride || this.paths.dshVersion
-      const rpaths = resolveRemotePaths(remoteHome, settings, dshVersion)
-      const probe = await probeRemote(transport, t)
-      op?.log(
-        probe.systemNode === undefined
-          ? t('connect.log.envNoNode', { os: probe.os, arch: probe.arch })
-          : t('connect.log.envWithNode', { os: probe.os, arch: probe.arch, version: probe.systemNode.version }),
-      )
       const runtime = await ensureRuntime(transport, rpaths, probe, {
         pnpmVersion: this.paths.pnpmVersion,
         t,

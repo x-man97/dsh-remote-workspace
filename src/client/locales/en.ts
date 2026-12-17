@@ -53,7 +53,7 @@ export const en: Record<keyof typeof zh, string> = {
   'addMachine.adding': 'Adding…',
   'addMachine.submit': 'Add Host',
   'addMachine.hint':
-    'Host aliases in this machine\'s ~/.ssh/config are also read automatically. The host key is pinned on first connection (TOFU) and stored in the local plugin directory.',
+    'Host aliases in this machine\'s ~/.ssh/config are also read automatically; on Windows, local WSL distributions are listed automatically too (connected directly, no sshd needed). The host key is pinned on first connection (TOFU) and stored in the local plugin directory.',
 
   'config.title': 'Configure · {name}',
   'config.subtitle': 'Applies to this host: remote runtime, plugin installs, and model credentials',
@@ -61,9 +61,9 @@ export const en: Record<keyof typeof zh, string> = {
   'config.applyHint': 'Changes take effect on the next connection (the remote runtime restarts automatically to apply network and credential settings).',
   'network.mode': 'Network mode',
   'network.direct': 'Direct on remote (default)',
-  'network.tunnel': 'SSH tunnel to local network',
+  'network.tunnel': 'Tunnel to local network',
   'network.directShort': 'Direct on remote',
-  'network.tunnelShort': 'SSH tunnel',
+  'network.tunnelShort': 'Tunnel',
   'network.registry': 'npm registry mirror (optional; leave empty for the official default)',
   'network.registryHint': 'Used for both runtime installation (npm install of DSH/pnpm) and plugin installation (pnpm via registry).',
 
@@ -76,9 +76,11 @@ export const en: Record<keyof typeof zh, string> = {
   'workspaces.toolbarHint':
     'Local DSH {version} · manage hosts only, remote workspaces appear after connecting · isolated root ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    'No SSH hosts yet. Click "Add SSH Host", or add a Host entry in ~/.ssh/config and refresh.',
+    'No hosts yet. On Windows, local WSL distributions are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
 
   'machine.manual': 'Manual',
+  'machine.wslBadge': 'WSL',
+  'machine.wslMeta': 'WSL · {distro}',
   'machine.tabOpen': 'Remote tab open',
   'machine.localToRemote': 'local 127.0.0.1:{local} → remote {remote}',
   'machine.identityFile': 'key {file}',
@@ -111,12 +113,12 @@ export const en: Record<keyof typeof zh, string> = {
   'plugins.uninstall': 'Uninstall…',
   'plugins.targetMachine': 'Target machine',
   'plugins.noMachinesOption': '(no machines)',
-  'plugins.machineOption': '{name} · {state} ({user}@{host})',
+  'plugins.machineOption': '{name} · {state} ({target})',
   'plugins.installAllMissing': 'Install All Missing ({count})',
   'plugins.batchInstall': 'Batch Install ({count})',
   'plugins.batchUninstall': 'Batch Uninstall ({count})',
   'plugins.defaultPolicy': 'Default policy: keep remote on conflict · sync config {config} · sync data {data}',
-  'plugins.noMachines': 'No machines yet. Add and connect an SSH host in the Workspaces tab first.',
+  'plugins.noMachines': 'No machines yet. Add an SSH host in the Workspaces tab (on Windows, auto-discovered WSL distros are available directly) and connect.',
   'plugins.notConnected': '{name} is not connected',
   'plugins.connectHint':
     'After connecting, you can read the plugin list of the remote managed profile and install local plugins to the remote (optionally syncing config and data).',
@@ -194,9 +196,9 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.credentials.hint.remoteNative':
     'Use the remote managed home\'s own credentials: configure them under Models in the remote window, or inject remote-side environment variables at launch; local keys are never sent to the remote.',
   'settings.credentials.hint.localEnv':
-    'Inject this machine\'s DeepSeek API key into the remote runtime launch environment via SSH (process env only, not written to disk); API key only (.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
+    'Inject this machine\'s DeepSeek API key into the remote runtime launch environment (process env only, not written to disk); API key only (.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
   'settings.credentials.hint.localProxy':
-    'An SSH reverse tunnel forwards remote model requests back to the local credential proxy, which injects the real API key; the real key never leaves this machine and the remote only keeps a placeholder credential plus a baseURL redirect; API key only, account sign-in is not supported; requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
+    'A reverse tunnel forwards remote model requests back to the local credential proxy, which injects the real API key; the real key never leaves this machine and the remote only keeps a placeholder credential plus a baseURL redirect; API key only, account sign-in is not supported; requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
   'settings.credentials.accountUnsupported':
     'Note: local credential configuration does not support DeepSeek account sign-in; use an API key (DEEPSEEK_API_KEY or local .credentials.yaml refs).',
   'settings.credentials.statusLoading': 'Checking local credential…',

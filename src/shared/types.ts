@@ -41,7 +41,9 @@ export interface MachineInfo {
   port: number
   user: string
   identityFile?: string
-  source: 'ssh-config' | 'manual'
+  source: 'ssh-config' | 'manual' | 'wsl'
+  /** WSL distribution name when source === 'wsl'. */
+  distro?: string
   localPort?: number
   installNetwork: InstallNetwork
   npmRegistry?: string
@@ -232,7 +234,7 @@ export interface OpenWindowResult {
 
 export const ROUTE_PREFIX = '/api/dsh-remote-workspace'
 export const LOCALE_HEADER = 'x-drw-locale'
-export const PLUGIN_NAME = 'dsh-remote-workspace'
+export const PLUGIN_NAME = '@x-man007/dsh-remote-workspace'
 export const PANEL_ID = 'dsh-remote-workspace'
 export const REMOTE_DSH_VERSION = '0.3.0-rc.3'
 export const REMOTE_NODE_VERSION = '24.22.3'

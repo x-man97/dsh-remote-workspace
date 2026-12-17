@@ -51,7 +51,7 @@ export const zh = {
   'addMachine.adding': '添加中…',
   'addMachine.submit': '添加主机',
   'addMachine.hint':
-    '也会自动读取本机 ~/.ssh/config 中的 Host 别名。主机密钥首次连接时固定（TOFU）并保存在本地插件目录。',
+    '也会自动读取本机 ~/.ssh/config 中的 Host 别名；Windows 下还会自动列出本机 WSL 分发版（直接连接，无需 sshd）。主机密钥首次连接时固定（TOFU）并保存在本地插件目录。',
 
   'config.title': '配置 · {name}',
   'config.subtitle': '作用于该主机的远端运行时、插件安装与模型凭据',
@@ -59,9 +59,9 @@ export const zh = {
   'config.applyHint': '修改后下次连接生效（会自动重启远端运行时以应用网络与凭据配置）。',
   'network.mode': '网络方式',
   'network.direct': '远端直装（默认）',
-  'network.tunnel': 'SSH 隧道到本地网络',
+  'network.tunnel': '隧道到本地网络',
   'network.directShort': '远端直装',
-  'network.tunnelShort': 'SSH 隧道',
+  'network.tunnelShort': '隧道',
   'network.registry': 'npm 镜像源（可选，留空使用官方默认）',
   'network.registryHint': '同时用于运行时安装（DSH/pnpm 的 npm 安装）与插件安装（pnpm 经 registry）。',
 
@@ -74,9 +74,11 @@ export const zh = {
   'workspaces.toolbarHint':
     '本地 DSH {version} · 只维护主机，连接后显示远端工作区 · 隔离根 ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    '还没有可用的 SSH 主机。点击「添加 SSH 主机」，或在 ~/.ssh/config 中配置 Host 后刷新。',
+    '还没有可用的主机。Windows 下会自动发现本机 WSL 分发版；也可点击「添加 SSH 主机」，或在 ~/.ssh/config 中配置 Host 后刷新。',
 
   'machine.manual': '手动登记',
+  'machine.wslBadge': 'WSL',
+  'machine.wslMeta': 'WSL · {distro}',
   'machine.tabOpen': '远端标签已打开',
   'machine.localToRemote': '本地 127.0.0.1:{local} → 远端 {remote}',
   'machine.identityFile': '私钥 {file}',
@@ -109,12 +111,12 @@ export const zh = {
   'plugins.uninstall': '卸载…',
   'plugins.targetMachine': '目标机器',
   'plugins.noMachinesOption': '（暂无机器）',
-  'plugins.machineOption': '{name} · {state}（{user}@{host}）',
+  'plugins.machineOption': '{name} · {state}（{target}）',
   'plugins.installAllMissing': '安装全部缺失（{count}）',
   'plugins.batchInstall': '批量安装（{count}）',
   'plugins.batchUninstall': '批量卸载（{count}）',
   'plugins.defaultPolicy': '默认策略：冲突保留远端 · 同步配置 {config} · 同步数据 {data}',
-  'plugins.noMachines': '还没有机器。先在「工作区」页签添加 SSH 主机并连接。',
+  'plugins.noMachines': '还没有机器。先在「工作区」页签添加 SSH 主机（Windows 下可直接使用自动发现的 WSL 分发版）并连接。',
   'plugins.notConnected': '{name} 尚未连接',
   'plugins.connectHint':
     '连接后即可读取远端托管 profile 的插件清单，并把本地插件安装到远端（可选同步配置与数据）。',
@@ -192,9 +194,9 @@ export const zh = {
   'settings.credentials.hint.remoteNative':
     '使用远端托管 home 自己的凭据：在远端窗口的 Models 中配置，或启动时注入远端侧自有环境变量；不会把本机密钥带到远端。',
   'settings.credentials.hint.localEnv':
-    '启动远端运行时经 SSH 注入本机 DeepSeek API Key 环境变量（只存在远端进程环境，不落盘）；仅支持 API Key（.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env），不支持账号登录；修改后下次连接生效。',
+    '启动远端运行时注入本机 DeepSeek API Key 环境变量（只存在远端进程环境，不落盘）；仅支持 API Key（.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env），不支持账号登录；修改后下次连接生效。',
   'settings.credentials.hint.localProxy':
-    'SSH 反向隧道把远端模型请求转发回本机凭据代理，由本机注入真实 API Key；真实密钥不出本机，远端只保留占位凭据与 baseURL 重定向；仅支持 API Key、不支持账号登录；需保持本地 DSH 运行，断开隧道后远端模型调用失败；修改后下次连接生效。',
+    '反向隧道把远端模型请求转发回本机凭据代理，由本机注入真实 API Key；真实密钥不出本机，远端只保留占位凭据与 baseURL 重定向；仅支持 API Key、不支持账号登录；需保持本地 DSH 运行，断开隧道后远端模型调用失败；修改后下次连接生效。',
   'settings.credentials.accountUnsupported':
     '注意：本地凭据配置不支持 DeepSeek 账号登录，请使用 API Key（DEEPSEEK_API_KEY 或本地 .credentials.yaml refs）。',
   'settings.credentials.statusLoading': '正在检查本机凭据…',

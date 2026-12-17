@@ -6,7 +6,7 @@ import { SettingsSection } from './SettingsSection'
 import { installStyles } from './styles'
 import { PANEL_ID } from '../shared/types'
 
-export const name = 'dsh-remote-workspace'
+export const name = '@x-man007/dsh-remote-workspace'
 export const inject = ['slots', 'locale']
 
 export function apply(ctx: any): void {

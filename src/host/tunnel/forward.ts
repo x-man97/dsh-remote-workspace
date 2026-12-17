@@ -2,7 +2,7 @@ import net from 'node:net'
 
 import { ServiceError } from '../errors.js'
 import type { Translator } from '../i18n.js'
-import type { SshTransport } from '../ssh/transport.js'
+import type { RemoteTransport } from '../transport.js'
 
 export function allocateLocalPort(t: Translator): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -27,7 +27,7 @@ export class Tunnel {
 
   constructor(
     readonly localPort: number,
-    private readonly transport: SshTransport,
+    private readonly transport: RemoteTransport,
     private remotePort: number,
     private readonly t: Translator,
   ) {}

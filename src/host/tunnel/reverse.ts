@@ -1,27 +1,26 @@
 import net from 'node:net'
-import type { ClientChannel } from 'ssh2'
 
 import type { Translator } from '../i18n.js'
-import type { SshTransport } from '../ssh/transport.js'
+import type { RemoteChannel, RemoteTransport } from '../transport.js'
 
 /**
  * Generic SSH reverse forward: a remote loopback port (SSH `forwardIn`) forwards TCP
  * connections back over the SSH connection to a local loopback target port.
  */
 export class ReverseForward {
-  private readonly channels = new Set<ClientChannel>()
+  private readonly channels = new Set<RemoteChannel>()
   private readonly sockets = new Set<net.Socket>()
   private bound = false
   remotePort = 0
 
   constructor(
-    private readonly transport: SshTransport,
+    private readonly transport: RemoteTransport,
     private readonly preferredPort: number,
     private readonly t: Translator,
   ) {}
 
   async start(localTargetPort: number): Promise<number> {
-    const onConnect = (channel: ClientChannel): void => {
+    const onConnect = (channel: RemoteChannel): void => {
       this.channels.add(channel)
       const socket = net.connect(localTargetPort, '127.0.0.1')
       this.sockets.add(socket)

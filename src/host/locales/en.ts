@@ -6,7 +6,7 @@ export const en: Record<keyof typeof zh, string> = {
   'sep.comma': ', ',
 
   'network.direct': 'direct on remote',
-  'network.tunnel': 'SSH tunnel to local network',
+  'network.tunnel': 'tunnel to local network',
 
   'error.invalidJson': 'Request body is not valid JSON',
   'error.invalidBodyObject': 'Request body must be a JSON object',
@@ -34,6 +34,7 @@ export const en: Record<keyof typeof zh, string> = {
   'op.apply': 'Plugin operation ({name})',
 
   'connect.step.ssh': 'Connect SSH',
+  'connect.step.wsl': 'Connect WSL',
   'connect.step.network': 'Prepare npm network config',
   'connect.step.credential': 'Prepare credential proxy',
   'connect.step.provision': 'Prepare remote runtime (isolated managed root)',
@@ -41,20 +42,21 @@ export const en: Record<keyof typeof zh, string> = {
   'connect.step.tunnel': 'Open local tunnel and authenticate',
   'connect.log.reuse': 'Existing active connection reused',
   'connect.log.sshConnected': 'SSH connected to {target}',
-  'connect.log.networkTunnel': 'npm network: SSH reverse tunnel → local network (remote proxy port {port}), shared by runtime and plugin installs',
-  'connect.detail.networkTunnel': 'SSH reverse tunnel · remote proxy port {port}',
+  'connect.log.wslConnected': 'WSL connected (distro {distro})',
+  'connect.log.networkTunnel': 'npm network: reverse tunnel → local network (remote proxy port {port}), shared by runtime and plugin installs',
+  'connect.detail.networkTunnel': 'Reverse tunnel · remote proxy port {port}',
   'connect.log.networkDirect': 'npm network: direct on remote (runtime and plugin installs access the internet directly)',
   'connect.log.npmRegistry': 'npm registry mirror: {registry}',
   'connect.log.credentialSource': 'Local DeepSeek credential source: {source}',
   'connect.log.credentialProxy':
-    'Credential proxy: SSH reverse tunnel (remote 127.0.0.1:{port}) → local proxy; the remote only receives a placeholder credential and a baseURL redirect, and the real key never leaves this machine',
-  'connect.detail.credentialProxy': 'SSH reverse tunnel · remote port {port}',
+    'Credential proxy: reverse tunnel (remote 127.0.0.1:{port}) → local proxy; the remote only receives a placeholder credential and a baseURL redirect, and the real key never leaves this machine',
+  'connect.detail.credentialProxy': 'Reverse tunnel · remote port {port}',
   'connect.log.envWithNode': 'Remote environment: {os}/{arch}, Node {version}',
   'connect.log.envNoNode': 'Remote environment: {os}/{arch} (no Node)',
   'connect.detail.provision': 'DSH {version} · {node}',
   'connect.nodeSource.system': 'system Node',
   'connect.nodeSource.managed': 'managed Node',
-  'connect.log.proxyHitsProvision': 'Local network proxy hit {count} times during runtime installation (SSH reverse tunnel)',
+  'connect.log.proxyHitsProvision': 'Local network proxy hit {count} times during runtime installation (reverse tunnel)',
   'connect.log.reuseInstance': 'Reusing running remote instance (pid={pid}, remote port {port})',
   'connect.log.configMismatch': 'Running remote instance differs from current config ({reason}); stopping first…',
   'connect.reason.networkChanged': 'npm network or registry changed',
@@ -110,7 +112,7 @@ export const en: Record<keyof typeof zh, string> = {
   'install.log.buildApproved': 'Approved build scripts: {builds}; retrying install…',
   'install.error.failed': 'Remote install failed: {code}{detail}',
   'install.error.diagnosticDetail': ' ({diagnostic})',
-  'install.log.proxyHits': 'Local network proxy hit {count} times (SSH reverse tunnel)',
+  'install.log.proxyHits': 'Local network proxy hit {count} times (reverse tunnel)',
   'install.log.installed': 'Installed on remote: {target} ({application})',
 
   'uninstall.error.failed': 'Remote uninstall failed: {code}{detail}',
@@ -118,9 +120,10 @@ export const en: Record<keyof typeof zh, string> = {
 
   'runtime.error.unsupportedOs': 'Unsupported remote OS: {os} (only Linux / macOS are supported)',
   'runtime.error.unsupportedArch': 'Unsupported remote architecture: {arch}',
-  'runtime.net.viaTunnel': 'via SSH tunnel → local network',
+  'runtime.net.viaTunnel': 'via tunnel → local network',
   'runtime.log.reuseNode': 'Reusing remote Node {version} ({path})',
   'runtime.error.noCompatibleNode': 'Remote lacks a compatible Node (requires {version}+) and has no curl for downloading',
+  'runtime.error.downloadNodeFailed': 'Failed to download Node on this machine: {message}',
   'runtime.log.downloadNode': 'Remote Node is insufficient; downloading Node v{version} ({os}-{arch}, {network})…',
   'runtime.log.nodeInstalled': 'Node v{version} installed to {dir}',
   'runtime.log.reuseManagedNode': 'Reusing managed Node ({dir})',
@@ -153,11 +156,17 @@ export const en: Record<keyof typeof zh, string> = {
   'ssh.error.forwardFailed': 'SSH forwarding failed: {message}',
   'ssh.error.forwardInFailed': 'SSH reverse port forwarding failed: {message}',
 
+  'wsl.error.connectFailed': 'Failed to connect to WSL distro {distro}: {message}',
+  'wsl.error.execFailed': 'Failed to launch WSL command: {message}',
+  'wsl.error.forwardFailed': 'WSL local port forwarding failed: {message}',
+  'wsl.error.relayNodeMissing': 'No Node found inside the WSL distro to run the reverse tunnel helper',
+  'wsl.error.relayFailed': 'Failed to start the WSL reverse tunnel: {message}',
+
   'tunnel.error.allocatePort': 'Cannot allocate a local tunnel port',
   'tunnel.error.portInUse': 'Local tunnel port 127.0.0.1:{port} is already in use',
   'tunnel.error.startFailed': 'Failed to start local tunnel: {message}',
   'proxy.error.startFailed': 'Failed to start local proxy: {message}',
-  'proxyTunnel.error.failed': 'Cannot establish SSH reverse tunnel to the local network: {message}',
+  'proxyTunnel.error.failed': 'Cannot establish reverse tunnel to the local network: {message}',
 
   'credential.error.missingLocal':
     'No usable DeepSeek API key found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs, or $DSH_HOME/.env); account sign-in is not supported for credential config — configure an API key or switch credential source',
@@ -171,7 +180,7 @@ export const en: Record<keyof typeof zh, string> = {
   'credentialProxy.error.noCredential':
     'No usable DeepSeek API key found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs, or $DSH_HOME/.env); DeepSeek account sign-in is not supported',
   'credentialProxy.error.upstreamFailed': 'Credential proxy upstream request failed: {message}',
-  'credentialProxy.error.reverseFailed': 'Cannot establish the SSH reverse forward for the credential proxy: {message}',
+  'credentialProxy.error.reverseFailed': 'Cannot establish the reverse forward for the credential proxy: {message}',
 
   'config.error.remoteParse': 'Failed to parse remote profile patch: {message}',
   'config.log.keepRemote': 'Config: {count} entries for {name} already exist on the remote; keeping remote by policy',

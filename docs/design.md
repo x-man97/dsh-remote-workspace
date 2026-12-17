@@ -35,7 +35,7 @@ DSH 的 Host、Client 插件与数据都绑定在同一个 profile 上。用户�
 
 - 不做工作区代码文件的双向镜像/同步（远端代码留在远端，用 SSH/git 管理）。
 - 不做「本地 DSH Client 直连远端 Host API」的分离式架构（需要 DSH 上游提供跨源 Client carrier 与远端模块加载，插件层无法可靠实现，见 3.4）。
-- 不支持 Windows / WSL 作为远端目标（v1 仅 Linux / macOS）。
+- 不支持 Windows 原生（非 WSL）作为远端目标（v1 支持 Linux / macOS / WSL 发行版）。
 - **不读写远端原生 DSH 环境**：远端 `~/.dsh`、远端原生 DSH 安装与 `~/.agents` 默认不被托管运行时使用或修改（对标 VS Code Server 与远端桌面版 VS Code 互不共享；见 4.1）。
 - 不做多用户权限模型、不接管远端原生 `web`/`desktop` profile。
 - 不自动同步 DSH 核心配置（模型、主题、沙箱、webserver 等）与 shell/账号凭据。
@@ -46,7 +46,7 @@ DSH 的 Host、Client 插件与数据都绑定在同一个 profile 上。用户�
 | 术语 | 含义 |
 |---|---|
 | 本地 / Local | 用户正在使用的 DSH Desktop 或 DSH Web（本地 profile 一般为 `desktop`/`web`），运行本插件 |
-| 远端 / Remote | 通过 SSH 可达的 Linux/macOS 主机，运行由本插件引导/托管的 DSH Server（独立 `DSH_HOME`，不触碰远端原生环境） |
+| 远端 / Remote | 通过 SSH 可达的 Linux/macOS 主机，或 Windows 本机上的 WSL 分发版（`wsl.exe` 直连，见 4.7），运行由本插件引导/托管的 DSH Server（独立 `DSH_HOME`，不触碰远端原生环境） |
 | 托管根 | 远端隔离目录 `~/.dsh-remote-workspace/`，类比 `~/.vscode-server/`：包含运行时、独立 `DSH_HOME`、运行状态、上传物与备份 |
 | 托管 home | 托管根内的独立 `DSH_HOME`（`~/.dsh-remote-workspace/home/`），其下 `profiles/remote/` 为远端专用 profile，与远端原生 `~/.dsh` 完全隔离 |
 | 托管 profile | 托管 home 中的专用 profile，默认名 `remote`，由本插件创建和维护 |
@@ -290,6 +290,23 @@ stateDiagram-v2
 因为远端 `DSH_HOME` 完全隔离，默认的 `remote-native` 不会自动读取远端用户 `~/.dsh/.credentials.yaml`；不想在远端重复配置密钥的用户可在设置页切换到 `local-env` 或 `local-proxy`。
 
 配置同步不包含核心模型配置条目；「默认模型」类核心配置不随插件配置同步，远端首次打开时用户自行选择（或经 `remote-native` 在远端窗口设置）。
+
+### 4.7 WSL 远端（`wsl.exe` 传输，v0.1 已实现）
+
+本地 DSH 运行在 Windows 时，把本机 WSL 分发版作为远端目标，**无需在 WSL 内配置 sshd**（对标 VS Code Remote-WSL）。
+
+- **发现**：`listWslDistros()` 在 `win32` 下执行 `wsl.exe --list --quiet`（带 5s 缓存；兼容 `WSL_UTF8=1` 的 UTF-8 输出与旧版 UTF-16LE 输出），每个分发版生成 `id=wsl:<distro>`、`source='wsl'` 的机器条目，UI 显示为 `WSL · <distro>`；非 Windows 环境不出现。每台 WSL 机器与 SSH 主机共用同一套 `machine-config`（npm 网络配置、镜像源、凭据来源）。
+- **传输抽象**：`src/host/transport.ts` 定义统一的 `RemoteTransport`（`exec` / `execChecked` / `sftp` / `forwardOut` / `forwardIn` / `unforwardIn` / `end`）；`SshTransport` 与 `WslTransport` 各自实现，运行时/同步/插件/隧道代码不再区分 SSH 与 WSL。
+- **执行与文件**：`WslTransport` 通过 `spawn('wsl.exe', ['-d', distro, '--', 'sh', '-s'])` 把脚本从 stdin 喂给分发版内 `sh`，stdout/stderr 按上限截断并做 UTF-16/UTF-8 自动解码；`WslFs` 用 `base64`/`stat`/`mv`/`rm` 等 shell 命令实现与 SFTP 同形的文件接口（`readFile`/`writeFile`/`putFile`/`stat`/`readdir`/`mkdir`/`unlink`/`rename`/`chmod`）。托管根仍是分发版内 `~/.dsh-remote-workspace/`。
+- **探测细节**：`probeRemote` 在查找 node/npm/curl 前过滤 `/mnt/<盘符>` 的 Windows PATH 条目，避免 WSL 的 `appendWindowsPath` 让探测误选 Windows `.exe`（例如 Windows 的 node 或 curl.exe）。WSL1/WSL2 均按 Linux 处理（如可用，推荐 WSL2）。
+- **Windows → WSL（本地隧道）**：远端 DSH 仍只监听 WSL 内 `127.0.0.1:<remotePort>`；Windows 侧 `forwardOut` 直接连 `127.0.0.1:<remotePort>`，依赖 WSL 的 localhost 转发（`localhostForwarding`，默认开启；WSL1 共享网络栈亦适用）。本地监听 `127.0.0.1:<localPort>`、`--trusted-host 127.0.0.1:<localPort>` 与认证流程不变。
+- **WSL → Windows（反向隧道）**：默认 NAT 模式下 WSL 访问 Windows 回环不可靠且受 Windows 防火墙限制，因此 `forwardIn` 不依赖 WSL→Windows 出站连接，而是：
+  1. 在分发版 `run/wsl-relay.cjs` 写入中继脚本（由托管/系统 Node 执行），helper 监听 WSL 内 `127.0.0.1:<port>`；
+  2. Windows 侧经同一 WSL localhost 转发连入该端口并完成 token 握手（`DRW_RELAY_CTRL`/`DRW_RELAY_OK`）；
+  3. helper 用 9 字节帧头（type=OPEN/DATA/CLOSE + u32 channelId + u32 length）在单条控制连接上复用多个远端本地连接，Windows 侧 `RelayController` 还原为 `MuxChannel`（Duplex + `close()`）交给现有 `ReverseForward`/`RemoteProxyTunnel`。
+  因此「隧道到本地网络」与 `local-proxy` 凭据模式在 WSL 下无需额外防火墙放行或端口代理，远端环境变量仍指向 `127.0.0.1:<port>`。
+- **中继 Node 引导**：连接流程先取 `$HOME`、做平台探测；若 WSL 机器启用了 tunnel 或 `local-proxy`，在建立反向隧道前调用 `ensureNode` 准备中继用 Node（不打印复用日志）：已有兼容系统 Node → 复用；tunnel 模式下缺失时由本地（Windows）下载 Node 压缩包经 `putFile` 上传解压（此时远端尚无 Node/反向隧道），其余情况仍走远端 curl。随后 `ensureRuntime` 复用同一 Node 安装 DSH/pnpm。`configureRelay` 将 Node 路径与脚本路径交给传输层。
+- **不变部分**：profile 初始化、启动/停止/复用判定、run 文件、插件 npm 安装、配置/数据同步、备份与 i18n 全部复用既有实现；`MachineInfo.source` 增加 `'wsl'`（WSL 条目不可在 UI 删除，随 `wsl.exe` 列表变化）。
 
 ## 5. 隧道与本地渲染
 
@@ -804,7 +821,12 @@ dsh-remote-workspace/
 │   │   ├── commands.ts           # /remote-workspace slash 命令（ctx.commands 可选注入）
 │   │   ├── machines.ts           # ~/.ssh/config 解析 + 手动机器登记
 │   │   ├── workspaces.ts         # 远程工作区登记
+│   │   ├── transport.ts          # RemoteTransport / RemoteFs / RemoteChannel 统一接口
 │   │   ├── ssh/transport.ts      # ssh2 连接、exec、sftp、forwardOut、known-hosts
+│   │   ├── wsl/distros.ts        # wsl.exe 分发版发现（Windows；UTF-16/UTF-8 解码、缓存）
+│   │   ├── wsl/transport.ts      # wsl.exe 执行、base64 文件操作、本地转发、反向中继
+│   │   ├── wsl/mux.ts            # 反向中继帧协议、RelayController、MuxChannel
+│   │   ├── wsl/relay-script.ts   # 分发版内 Node 中继 helper 脚本
 │   │   ├── runtime/manager.ts    # 预检/安装/初始化/启动/停止/复用状态机、旧版本清理
 │   │   ├── runtime/launcher.ts   # 启动命令、环境变量注入、stdout 解析、run 文件、健康检查
 │   │   ├── tunnel/forward.ts     # 本地监听 → 远端 forwardOut、端口持久化
@@ -956,6 +978,7 @@ flowchart TD
 | R10 | 与已有社区插件同名（市场已有 `dsh-remote-workspace`） | 安装混淆 | 明确包标识与 README 差异说明；可与既有插件共存（数据根与 profile 独立） |
 | R11 | 隔离托管根在远端占用额外磁盘（Node + DSH 运行时每版本数百 MB） | 磁盘紧张主机受限 | 旧版本自动清理（保留最近 2 个）；`existing` 策略复用远端 Node；运行时大小在预检中展示 |
 | R12 | DSH Desktop 0.3.0-rc.3 无插件可用的新建原生窗口能力（已核对 5.2.1），`app-window` 暂不可用 | 桌面端无法做到每远程端一个 OS 级原生应用窗口 | 以主窗口内浮层多标签（每端独立 webview + partition、常驻）与系统浏览器独立窗口降级；能力探测自动启用未来版本的原生窗口；向 DSH Desktop 上游提交 5.2.1 建议契约 |
+| R13 | WSL 远端依赖 Windows→WSL 的 localhost 转发；用户关闭 `localhostForwarding` 或旧版 WSL 转发异常时本地隧道不通；反向中继需分发版内有 Node（由 `ensureNode` 自动准备）；WSL1 对 Node 24 的支持不如 WSL2 | 连接或隧道失败 | 连接日志明确打印 WSL 分发版与平台探测结果；连接失败提示可排查 `.wslconfig` 的 `localhostForwarding`；文档推荐 WSL2；反向中继不要求 WSL→Windows 出站连通与防火墙放行 |
 
 **已确认决策（v0.2 评审）**：
 

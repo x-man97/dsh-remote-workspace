@@ -1,5 +1,5 @@
 {
-  "name": "dsh-remote-workspace",
+  "name": "@x-man007/dsh-remote-workspace",
   "version": "0.1.0",
   "description": "Remote workspaces for DeepSeek Harness: remote DSH server, local rendering, remote plugin management and config/data sync.",
   "type": "module",
@@ -58,6 +58,7 @@
     "build": "npm run build:host && npm run build:client",
     "build:host": "tsc -p tsconfig.host.json",
     "build:client": "node scripts/build-client.mjs",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.host.json --noEmit && tsc -p tsconfig.client.json --noEmit"
   },
   "keywords": [
@@ -66,7 +67,20 @@
     "plugin",
     "remote",
     "ssh",
+    "wsl",
     "workspace"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/x-man97/dsh-remote-workspace.git"
+  },
+  "homepage": "https://github.com/x-man97/dsh-remote-workspace#readme",
+  "bugs": {
+    "url": "https://github.com/x-man97/dsh-remote-workspace/issues"
+  }
 }

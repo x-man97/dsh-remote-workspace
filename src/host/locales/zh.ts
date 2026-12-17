@@ -4,7 +4,7 @@ export const zh = {
   'sep.comma': '，',
 
   'network.direct': '远端直装',
-  'network.tunnel': 'SSH 隧道到本地网络',
+  'network.tunnel': '隧道到本地网络',
 
   'error.invalidJson': '请求体不是合法 JSON',
   'error.invalidBodyObject': '请求体必须是 JSON 对象',
@@ -32,6 +32,7 @@ export const zh = {
   'op.apply': '插件操作（{name}）',
 
   'connect.step.ssh': '连接 SSH',
+  'connect.step.wsl': '连接 WSL',
   'connect.step.network': '准备 npm 网络配置',
   'connect.step.credential': '准备模型凭据代理',
   'connect.step.provision': '准备远端运行时（隔离托管根）',
@@ -39,20 +40,21 @@ export const zh = {
   'connect.step.tunnel': '建立本地隧道与认证',
   'connect.log.reuse': '已有活动连接，复用',
   'connect.log.sshConnected': 'SSH 已连接 {target}',
-  'connect.log.networkTunnel': 'npm 网络配置：SSH 反向隧道 → 本地网络（远端代理端口 {port}），运行时与插件安装共用',
-  'connect.detail.networkTunnel': 'SSH 反向隧道 · 远端代理端口 {port}',
+  'connect.log.wslConnected': 'WSL 已连接（分发版 {distro}）',
+  'connect.log.networkTunnel': 'npm 网络配置：反向隧道 → 本地网络（远端代理端口 {port}），运行时与插件安装共用',
+  'connect.detail.networkTunnel': '反向隧道 · 远端代理端口 {port}',
   'connect.log.networkDirect': 'npm 网络配置：远端直装（运行时与插件安装直接访问外网）',
   'connect.log.npmRegistry': 'npm 镜像源：{registry}',
   'connect.log.credentialSource': '本机 DeepSeek 凭据来源：{source}',
   'connect.log.credentialProxy':
-    '模型凭据代理：SSH 反向隧道（远端 127.0.0.1:{port}）→ 本机代理；远端只注入占位凭据与 baseURL 重定向，真实密钥不出本机',
-  'connect.detail.credentialProxy': 'SSH 反向隧道 · 远端端口 {port}',
+    '模型凭据代理：反向隧道（远端 127.0.0.1:{port}）→ 本机代理；远端只注入占位凭据与 baseURL 重定向，真实密钥不出本机',
+  'connect.detail.credentialProxy': '反向隧道 · 远端端口 {port}',
   'connect.log.envWithNode': '远端环境：{os}/{arch}，Node {version}',
   'connect.log.envNoNode': '远端环境：{os}/{arch}（无 Node）',
   'connect.detail.provision': 'DSH {version} · {node}',
   'connect.nodeSource.system': '系统 Node',
   'connect.nodeSource.managed': '托管 Node',
-  'connect.log.proxyHitsProvision': '运行时安装阶段本地网络代理命中 {count} 次（SSH 反向隧道）',
+  'connect.log.proxyHitsProvision': '运行时安装阶段本地网络代理命中 {count} 次（反向隧道）',
   'connect.log.reuseInstance': '复用远端运行中实例（pid={pid}，远端端口 {port}）',
   'connect.log.configMismatch': '远端运行中实例与当前配置不一致（{reason}），先停止…',
   'connect.reason.networkChanged': 'npm 网络配置或镜像源变化',
@@ -108,7 +110,7 @@ export const zh = {
   'install.log.buildApproved': '已批准构建脚本：{builds}，重试安装…',
   'install.error.failed': '远端安装失败：{code}{detail}',
   'install.error.diagnosticDetail': '（{diagnostic}）',
-  'install.log.proxyHits': '本地网络代理命中 {count} 次（SSH 反向隧道）',
+  'install.log.proxyHits': '本地网络代理命中 {count} 次（反向隧道）',
   'install.log.installed': '远端已安装 {target}（{application}）',
 
   'uninstall.error.failed': '远端卸载失败：{code}{detail}',
@@ -116,9 +118,10 @@ export const zh = {
 
   'runtime.error.unsupportedOs': '不支持的远端系统：{os}（仅支持 Linux / macOS）',
   'runtime.error.unsupportedArch': '不支持的远端架构：{arch}',
-  'runtime.net.viaTunnel': '经 SSH 隧道 → 本地网络',
+  'runtime.net.viaTunnel': '经隧道 → 本地网络',
   'runtime.log.reuseNode': '复用远端 Node {version}（{path}）',
   'runtime.error.noCompatibleNode': '远端缺少兼容 Node（需要 {version}+），且没有 curl 可用于下载',
+  'runtime.error.downloadNodeFailed': '在本机下载 Node 失败：{message}',
   'runtime.log.downloadNode': '远端 Node 不满足要求，下载 Node v{version}（{os}-{arch}，{network}）…',
   'runtime.log.nodeInstalled': 'Node v{version} 已安装到 {dir}',
   'runtime.log.reuseManagedNode': '复用托管 Node（{dir}）',
@@ -151,11 +154,17 @@ export const zh = {
   'ssh.error.forwardFailed': 'SSH 转发失败：{message}',
   'ssh.error.forwardInFailed': 'SSH 反向端口转发失败：{message}',
 
+  'wsl.error.connectFailed': '无法连接 WSL 分发版 {distro}：{message}',
+  'wsl.error.execFailed': 'WSL 命令启动失败：{message}',
+  'wsl.error.forwardFailed': 'WSL 本地端口转发失败：{message}',
+  'wsl.error.relayNodeMissing': 'WSL 分发版中没有可用于反向隧道的 Node',
+  'wsl.error.relayFailed': 'WSL 反向隧道启动失败：{message}',
+
   'tunnel.error.allocatePort': '无法分配本地隧道端口',
   'tunnel.error.portInUse': '本地隧道端口 127.0.0.1:{port} 已被占用',
   'tunnel.error.startFailed': '本地隧道启动失败：{message}',
   'proxy.error.startFailed': '本地代理启动失败：{message}',
-  'proxyTunnel.error.failed': '无法建立到本地网络的 SSH 反向隧道：{message}',
+  'proxyTunnel.error.failed': '无法建立到本地网络的反向隧道：{message}',
 
   'credential.error.missingLocal':
     '本机未找到可用的 DeepSeek API Key（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs 或 $DSH_HOME/.env）；凭据配置不支持 DeepSeek 账号登录，请配置 API Key 或切换凭据来源',
@@ -169,7 +178,7 @@ export const zh = {
   'credentialProxy.error.noCredential':
     '本机未找到可用的 DeepSeek API Key（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs 或 $DSH_HOME/.env）；不支持 DeepSeek 账号登录',
   'credentialProxy.error.upstreamFailed': '凭据代理上游请求失败：{message}',
-  'credentialProxy.error.reverseFailed': '无法建立凭据代理的 SSH 反向转发：{message}',
+  'credentialProxy.error.reverseFailed': '无法建立凭据代理的反向转发：{message}',
 
   'config.error.remoteParse': '远端 profile patch 解析失败：{message}',
   'config.log.keepRemote': '配置：远端已存在 {name} 的 {count} 条配置，按策略保留远端',

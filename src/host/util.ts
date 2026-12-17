@@ -1,11 +1,14 @@
+import { homedir } from 'node:os'
+
 export function shq(value: string): string {
   if (value === '') return "''"
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
 export function expandTilde(value: string): string {
-  if (value === '~') return process.env.HOME ?? value
-  if (value.startsWith('~/')) return `${process.env.HOME ?? ''}${value.slice(1)}`
+  const home = process.platform === 'win32' ? homedir() : (process.env.HOME ?? homedir())
+  if (value === '~') return home
+  if (value.startsWith('~/')) return `${home}${value.slice(1)}`
   return value
 }
 

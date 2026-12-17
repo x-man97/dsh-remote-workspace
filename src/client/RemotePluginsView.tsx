@@ -238,8 +238,7 @@ export function RemotePluginsView(props: {
                       : item.status.state === 'failed'
                         ? t('state.failed')
                         : t('state.disconnected'),
-                  user: item.user,
-                  host: item.host,
+                  target: item.source === 'wsl' ? `WSL · ${item.distro ?? item.name}` : `${item.user}@${item.host}`,
                 })}
               </option>
             ))}

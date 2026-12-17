@@ -1,8 +1,7 @@
 import net from 'node:net'
-import type { ClientChannel } from 'ssh2'
 
 import type { Translator } from '../i18n.js'
-import type { SshTransport } from '../ssh/transport.js'
+import type { RemoteChannel, RemoteTransport } from '../transport.js'
 import { LocalHttpProxy } from './local-proxy.js'
 
 /**
@@ -16,7 +15,7 @@ export class RemoteProxyTunnel {
   remotePort = 0
 
   constructor(
-    private readonly transport: SshTransport,
+    private readonly transport: RemoteTransport,
     private readonly preferredPort: number,
     private readonly t: Translator,
   ) {}
@@ -33,7 +32,7 @@ export class RemoteProxyTunnel {
     const proxy = new LocalHttpProxy(this.t)
     await proxy.start()
     this.proxy = proxy
-    const onConnect = (channel: ClientChannel): void => {
+    const onConnect = (channel: RemoteChannel): void => {
       const socket = net.connect(proxy.port, '127.0.0.1')
       socket.once('connect', () => {
         channel.pipe(socket)
