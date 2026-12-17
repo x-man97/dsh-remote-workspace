@@ -113,8 +113,9 @@ html[data-platform="darwin"] .drw-shell-bar { padding-left: 78px; }
 html[data-windows-titlebar] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 140px; }
 html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 10px; }
 .drw-shell-bar button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
-.drw-shell-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; -webkit-app-region: no-drag; }
-.drw-shell-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid transparent; border-bottom: none; background: transparent; color: var(--dsw-alias-label-secondary, #667085); border-radius: 8px 8px 0 0; cursor: pointer; white-space: nowrap; font-size: 12.5px; }
+/* The strip stays a native drag region (move window, double-click maximize/restore); only the tabs themselves opt out. */
+.drw-shell-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; }
+.drw-shell-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid transparent; border-bottom: none; background: transparent; color: var(--dsw-alias-label-secondary, #667085); border-radius: 8px 8px 0 0; cursor: pointer; white-space: nowrap; font-size: 12.5px; -webkit-app-region: no-drag; }
 .drw-shell-tab:hover { color: var(--dsw-alias-label-primary, #18202c); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #fff) 55%, transparent); }
 .drw-shell-tab[data-active="true"] { background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #18202c); border-color: var(--dsw-alias-border-l3, #dfe2e8); font-weight: 600; }
 .drw-shell-tab-x { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; border-radius: 4px; opacity: 0.7; font-size: 13px; line-height: 1; }
