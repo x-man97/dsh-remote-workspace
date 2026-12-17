@@ -50,11 +50,30 @@ interface RemoteWsState {
   error?: string
 }
 
+interface EnvVarRow {
+  key: string
+  value: string
+}
+
 interface MachineOptionsValue {
   installNetwork: InstallNetwork
   npmRegistry: string
   nodeMirror: string
   credentialMode: CredentialMode
+  envVars: EnvVarRow[]
+}
+
+function envVarsToRows(envVars: Record<string, string> | undefined): EnvVarRow[] {
+  return Object.entries(envVars ?? {}).map(([key, value]) => ({ key, value }))
+}
+
+function envRowsToRecord(rows: EnvVarRow[]): Record<string, string> {
+  const record: Record<string, string> = {}
+  for (const row of rows) {
+    const key = row.key.trim()
+    if (key !== '') record[key] = row.value
+  }
+  return record
 }
 
 function MachineOptionsFields(props: {
@@ -176,6 +195,56 @@ function MachineOptionsFields(props: {
           </span>
         )}
       </div>
+
+      <div className="drw-panel-title" style={{ marginTop: 14 }}>
+        {t('network.envVars')}
+      </div>
+      <div className="drw-field">
+        <span className="drw-hint">{t('network.envVarsHint')}</span>
+        {value.envVars.map((row, index) => (
+          <div key={index} className="drw-env-row">
+            <input
+              className="drw-input drw-mono"
+              value={row.key}
+              placeholder="NODE_OPTIONS"
+              onChange={(event) =>
+                onChange({
+                  ...value,
+                  envVars: value.envVars.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)),
+                })
+              }
+            />
+            <input
+              className="drw-input drw-mono"
+              value={row.value}
+              placeholder="--report-exclude-network"
+              onChange={(event) =>
+                onChange({
+                  ...value,
+                  envVars: value.envVars.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)),
+                })
+              }
+            />
+            <button
+              type="button"
+              className="drw-btn drw-btn-sm drw-btn-ghost"
+              title={t('network.envVarRemove')}
+              onClick={() => onChange({ ...value, envVars: value.envVars.filter((_, i) => i !== index) })}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+        <div>
+          <button
+            type="button"
+            className="drw-btn drw-btn-sm"
+            onClick={() => onChange({ ...value, envVars: [...value.envVars, { key: '', value: '' }] })}
+          >
+            {t('network.envVarAdd')}
+          </button>
+        </div>
+      </div>
     </>
   )
 }
@@ -191,6 +260,7 @@ function AddMachineForm(props: {
     installNetwork: InstallNetwork
     npmRegistry?: string
     nodeMirror?: string
+    envVars?: Record<string, string>
     credentialMode: CredentialMode
   }) => Promise<void>
   onCancel?: () => void
@@ -208,6 +278,7 @@ function AddMachineForm(props: {
     npmRegistry: '',
     nodeMirror: '',
     credentialMode: DEFAULT_CREDENTIAL_MODE,
+    envVars: [],
   })
   const [error, setError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
@@ -217,6 +288,7 @@ function AddMachineForm(props: {
     try {
       const trimmedRegistry = options.npmRegistry.trim()
       const trimmedNodeMirror = options.nodeMirror.trim()
+      const envVars = envRowsToRecord(options.envVars)
       await props.onSubmit({
         ...(name.trim() === '' ? {} : { name: name.trim() }),
         host: host.trim(),
@@ -227,6 +299,7 @@ function AddMachineForm(props: {
         installNetwork: options.installNetwork,
         ...(trimmedRegistry === '' ? {} : { npmRegistry: trimmedRegistry }),
         ...(trimmedNodeMirror === '' ? {} : { nodeMirror: trimmedNodeMirror }),
+        ...(Object.keys(envVars).length === 0 ? {} : { envVars }),
         credentialMode: options.credentialMode,
       })
       setName('')
@@ -235,7 +308,7 @@ function AddMachineForm(props: {
       setUser('')
       setIdentityFile('')
       setPassword('')
-      setOptions({ installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: DEFAULT_CREDENTIAL_MODE })
+      setOptions({ installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: DEFAULT_CREDENTIAL_MODE, envVars: [] })
       props.onToast(t('addMachine.added'))
       props.onCancel?.()
     } catch (reason) {
@@ -311,6 +384,7 @@ function ConfigDialog(props: {
       installNetwork: InstallNetwork
       npmRegistry?: string
       nodeMirror?: string
+      envVars?: Record<string, string>
       credentialMode: CredentialMode
       connection?: MachineConnectionPatch
     },
@@ -329,6 +403,7 @@ function ConfigDialog(props: {
     npmRegistry: props.machine.npmRegistry ?? '',
     nodeMirror: props.machine.nodeMirror ?? '',
     credentialMode: props.machine.credentialMode,
+    envVars: envVarsToRows(props.machine.envVars),
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -356,10 +431,12 @@ function ConfigDialog(props: {
       }
       const trimmedRegistry = options.npmRegistry.trim()
       const trimmedNodeMirror = options.nodeMirror.trim()
+      const envVars = envRowsToRecord(options.envVars)
       await props.onSave(props.machine.id, {
         installNetwork: options.installNetwork,
         ...(trimmedRegistry === '' ? { npmRegistry: '' } : { npmRegistry: trimmedRegistry }),
         ...(trimmedNodeMirror === '' ? { nodeMirror: '' } : { nodeMirror: trimmedNodeMirror }),
+        envVars,
         credentialMode: options.credentialMode,
         ...(connection === undefined ? {} : { connection }),
       })
@@ -528,6 +605,7 @@ export function WorkspacesView(props: {
     installNetwork: InstallNetwork
     npmRegistry?: string
     nodeMirror?: string
+    envVars?: Record<string, string>
     credentialMode: CredentialMode
   }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
@@ -538,6 +616,7 @@ export function WorkspacesView(props: {
       installNetwork: InstallNetwork
       npmRegistry?: string
       nodeMirror?: string
+      envVars?: Record<string, string>
       credentialMode: CredentialMode
       connection?: MachineConnectionPatch
     },
@@ -674,6 +753,9 @@ export function WorkspacesView(props: {
     metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
     if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
     if (machine.nodeMirror !== undefined) metaParts.push(t('machine.nodeMirror', { mirror: machine.nodeMirror }))
+    if (machine.envVars !== undefined) {
+      metaParts.push(t('machine.envVars', { names: Object.keys(machine.envVars).join(', ') }))
+    }
     return (
       <div className="drw-card" key={machine.id}>
         <div className="drw-card-head">

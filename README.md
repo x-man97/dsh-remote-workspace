@@ -33,6 +33,7 @@ Design doc (Chinese): [docs/design.md](docs/design.md).
   - **npm network config**: `remote direct` (default) or `tunnel to local network`;
   - **npm registry mirror** (optional, http(s) URL);
   - **Node download source mirror** (optional, http(s) base URL following the Node dist layout `<base>/v<version>/<file>`);
+  - **Custom environment variables** (optional key/value pairs, e.g. `NODE_OPTIONS=--report-exclude-network`): injected only into the remote DSH runtime launch; plugin-managed credential, proxy and npm registry variables take precedence; changes restart the remote runtime on the next connect;
   - **Model credential source**: `local-proxy` (default), `local-env`, `remote-native`, with live availability/source status of local credentials (never echoes secrets).
 - Operation steps and live logs are shown in the Operation Logs tab.
 
@@ -183,6 +184,7 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
   - **npm 网络配置**：远端直装（默认）/ 隧道到本地网络；
   - **npm 镜像源**（可选，http(s) URL）；
   - **Node 下载源镜像**（可选，http(s) 基地址，保持 Node dist 目录结构 `<base>/v<version>/<file>`）；
+  - **自定义环境变量**（可选键→值，如 `NODE_OPTIONS=--report-exclude-network`）：仅注入远端 DSH 运行时启动环境，插件管理的凭据/代理/npm 源变量优先；修改后下次连接自动重启远端运行时生效；
   - **模型凭据来源**：`local-proxy`（默认）/ `local-env` / `remote-native`，并实时显示本机凭据是否可用及来源（不回显密钥）。
 - 操作步骤与实时日志在「操作日志」页签展示。
 

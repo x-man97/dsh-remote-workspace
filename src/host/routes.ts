@@ -107,6 +107,7 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
               : {}),
             ...(typeof body.npmRegistry === 'string' ? { npmRegistry: body.npmRegistry } : {}),
             ...(typeof body.nodeMirror === 'string' ? { nodeMirror: body.nodeMirror } : {}),
+            ...(body.envVars !== undefined ? { envVars: body.envVars as Record<string, string> } : {}),
             ...(body.credentialMode === 'local-env' ||
             body.credentialMode === 'local-proxy' ||
             body.credentialMode === 'remote-native'
@@ -164,6 +165,7 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
             ...(body.installNetwork !== undefined ? { installNetwork: body.installNetwork } : {}),
             ...(body.npmRegistry !== undefined ? { npmRegistry: body.npmRegistry } : {}),
             ...(body.nodeMirror !== undefined ? { nodeMirror: body.nodeMirror } : {}),
+            ...(body.envVars !== undefined ? { envVars: body.envVars } : {}),
             ...(body.credentialMode !== undefined ? { credentialMode: body.credentialMode } : {}),
           },
           t,

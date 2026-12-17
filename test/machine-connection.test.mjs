@@ -131,6 +131,59 @@ test('per-machine node download mirror is validated, persisted and clearable', a
   }
 })
 
+test('per-machine custom environment variables are validated, persisted and clearable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-conn-env-'))
+  const t = createTranslator('en')
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    const service = serviceFor(root)
+    const created = service.addManualMachine(
+      {
+        host: '10.0.0.10',
+        port: 22,
+        user: 'erin',
+        envVars: { NODE_OPTIONS: '--report-exclude-network', FOO: 'bar baz' },
+      },
+      t,
+    )
+    assert.deepEqual(created.envVars, { NODE_OPTIONS: '--report-exclude-network', FOO: 'bar baz' })
+
+    assert.throws(
+      () => service.addManualMachine({ host: '10.0.0.11', port: 22, user: 'frank', envVars: { '1BAD': 'x' } }, t),
+      /Invalid environment variable name/,
+    )
+    assert.throws(
+      () => service.setMachineConfig(created.id, { envVars: { DSH_HOME: '/tmp/elsewhere' } }, t),
+      /managed by the plugin/,
+    )
+    assert.throws(
+      () => service.setMachineConfig(created.id, { envVars: { GOOD: 42 } }, t),
+      /must be a string/,
+    )
+    assert.throws(
+      () => service.setMachineConfig(created.id, { envVars: 'NODE_OPTIONS=x' }, t),
+      /key → string value object/,
+    )
+
+    const updated = service.setMachineConfig(created.id, { envVars: { NODE_OPTIONS: '--max-old-space-size=4096' } }, t)
+    assert.deepEqual(updated.envVars, { NODE_OPTIONS: '--max-old-space-size=4096' })
+    const reloaded = serviceFor(root)
+    assert.deepEqual(reloaded.listMachines().find((item) => item.id === created.id)?.envVars, {
+      NODE_OPTIONS: '--max-old-space-size=4096',
+    })
+
+    const cleared = reloaded.setMachineConfig(created.id, { envVars: {} }, t)
+    assert.equal(cleared.envVars, undefined)
+    const configs = JSON.parse(
+      await readFile(join(root, 'profile', 'data', 'dsh-remote-workspace', 'machine-config.json'), 'utf8'),
+    )
+    assert.equal(configs[created.id].envVars, undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('updateMachineConnection edits manual host fields and write-only password', async () => {
   const root = await mkdtemp(join(tmpdir(), 'drw-conn-edit-'))
   const t = createTranslator('en')

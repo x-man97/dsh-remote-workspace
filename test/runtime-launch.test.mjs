@@ -8,6 +8,7 @@ import {
   ensureNode,
   nodeDownloadUrls,
   parseLaunchOutput,
+  readRunInfo,
   startRuntime,
   stopRuntime,
 } from '../lib/host/runtime/manager.js'
@@ -384,6 +385,33 @@ test('startRuntime stops polling, kills the launched process and records nothing
   assert.ok(cleanup, 'the launched process should be cleaned up on abort')
   assert.match(cleanup.command, /rm -f '\/remote\/abort\/run\/remote\.json'/)
   assert.equal(transport.writes.length, 0)
+})
+
+test('startRuntime passes custom env vars into the launch and records them in run/remote.json', async () => {
+  const paths = makePaths('/remote/envvars')
+  const rt = makeRuntime('/remote/envvars')
+  const transport = new FakeTransport('ssh')
+  transport.files.set(paths.logFile, 'dsh web: http://127.0.0.1:43211/?token=tok-env\n')
+  transport.execHandler = async (command) => {
+    if (command.includes('nohup env')) return { code: 0, stdout: 'PID=2468\n', stderr: '', timedOut: false }
+    if (/^kill -0 2468/.test(command)) return { code: 0, stdout: 'YES\n', stderr: '', timedOut: false }
+    return { code: 0, stdout: '', stderr: '', timedOut: false }
+  }
+  const envVars = { NODE_OPTIONS: '--report-exclude-network' }
+  const run = await startRuntime(transport, paths, rt, 50571, {
+    extraEnv: envVars,
+    envVars,
+    log: () => {},
+    startupTimeoutMs: 1000,
+    pollIntervalMs: 5,
+    t: en,
+  })
+  assert.equal(run.pid, 2468)
+  assert.match(transport.execCalls[0].command, /NODE_OPTIONS='--report-exclude-network'/)
+  assert.deepEqual(JSON.parse(transport.writes[0].content).envVars, envVars)
+  const info = await readRunInfo(transport, paths)
+  assert.equal(info?.pid, 2468)
+  assert.deepEqual(info?.envVars, envVars)
 })
 
 test('stopRuntime kills the recorded PID and removes run/remote.json and pidfile', async () => {

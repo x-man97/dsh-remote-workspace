@@ -84,6 +84,11 @@ export const en: Record<keyof typeof zh, string> = {
   'network.nodeMirror': 'Node download source (optional; leave empty for the built-in default)',
   'network.nodeMirrorHint':
     'Mirror base URL using the Node dist layout (<base>/v<version>/<file>), e.g. https://npmmirror.com/mirrors/node. When set, it replaces the built-in nodejs.org / npmmirror sources used to provision Node when the remote lacks a compatible one.',
+  'network.envVars': 'Custom environment variables (optional)',
+  'network.envVarsHint':
+    'Injected only into the remote DSH runtime launch (e.g. NODE_OPTIONS=--report-exclude-network); plugin-managed credential, proxy and npm registry variables take precedence; takes effect on the next connection (a running instance restarts when the set changes).',
+  'network.envVarAdd': 'Add variable',
+  'network.envVarRemove': 'Remove variable',
 
   'workspaces.connectHint': 'Existing remote workspaces appear after connecting.',
   'workspaces.loadFailed': 'Failed to load remote workspaces: {message}',
@@ -111,6 +116,7 @@ export const en: Record<keyof typeof zh, string> = {
   'machine.npmNetwork': 'npm network: {mode}',
   'machine.npmRegistry': 'npm registry: {registry}',
   'machine.nodeMirror': 'Node source: {mirror}',
+  'machine.envVars': 'env: {names}',
   'machine.credentialMode': 'credentials: {mode}',
   'credential.short.remoteNative': 'remote managed',
   'credential.short.localEnv': 'local env',

@@ -473,6 +473,8 @@ export interface RunInfo {
   proxyPort?: number
   /** npm registry mirror injected via npm_config_registry for runtime and plugin installs. */
   npmRegistry?: string
+  /** Custom environment variables injected into the remote runtime launch. */
+  envVars?: Record<string, string>
   /** Credential mode the runtime was started with. */
   credentialMode?: string
   /** Remote reverse port of the local credential proxy (local-proxy mode). */
@@ -499,6 +501,13 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
         token = ''
       }
     }
+    let envVars: Record<string, string> | undefined
+    if (parsed.envVars !== null && typeof parsed.envVars === 'object' && !Array.isArray(parsed.envVars)) {
+      const entries = Object.entries(parsed.envVars as Record<string, unknown>).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      )
+      if (entries.length > 0) envVars = Object.fromEntries(entries)
+    }
     return {
       pid: parsed.pid,
       version: typeof parsed.version === 'string' ? parsed.version : '',
@@ -509,6 +518,7 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
       startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : '',
       ...(typeof parsed.proxyPort === 'number' && parsed.proxyPort > 0 ? { proxyPort: parsed.proxyPort } : {}),
       ...(typeof parsed.npmRegistry === 'string' && parsed.npmRegistry !== '' ? { npmRegistry: parsed.npmRegistry } : {}),
+      ...(envVars === undefined ? {} : { envVars }),
       ...(typeof parsed.credentialMode === 'string' && parsed.credentialMode !== ''
         ? { credentialMode: parsed.credentialMode }
         : {}),
@@ -678,6 +688,7 @@ export async function startRuntime(
     pollIntervalMs?: number
     proxyPort?: number
     npmRegistry?: string
+    envVars?: Record<string, string>
     credentialMode?: CredentialMode
     credentialProxyPort?: number
     credentialPlaceholderToken?: string
@@ -778,6 +789,7 @@ export async function startRuntime(
       ...(pidFile === undefined ? {} : { pidFile }),
       ...(options.proxyPort !== undefined && options.proxyPort > 0 ? { proxyPort: options.proxyPort } : {}),
       ...(options.npmRegistry !== undefined && options.npmRegistry !== '' ? { npmRegistry: options.npmRegistry } : {}),
+      ...(options.envVars !== undefined && Object.keys(options.envVars).length > 0 ? { envVars: options.envVars } : {}),
       ...(options.credentialMode !== undefined ? { credentialMode: options.credentialMode } : {}),
       ...(options.credentialProxyPort !== undefined && options.credentialProxyPort > 0
         ? { credentialProxyPort: options.credentialProxyPort }

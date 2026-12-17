@@ -82,6 +82,11 @@ export const zh = {
   'network.nodeMirror': 'Node 下载源（可选，留空使用内置默认）',
   'network.nodeMirrorHint':
     '镜像基地址，保持 Node dist 目录结构（<base>/v<version>/<file>），如 https://npmmirror.com/mirrors/node；设置后替代内置的 nodejs.org / npmmirror 下载源（远端缺少兼容 Node 时使用）。',
+  'network.envVars': '自定义环境变量（可选）',
+  'network.envVarsHint':
+    '仅注入远端 DSH 运行时启动环境（如 NODE_OPTIONS=--report-exclude-network）；插件管理的凭据、代理与 npm 源变量优先；保存后下次连接生效（运行实例变化会自动重启）。',
+  'network.envVarAdd': '添加变量',
+  'network.envVarRemove': '移除变量',
 
   'workspaces.connectHint': '连接后显示远端已有的工作区。',
   'workspaces.loadFailed': '读取远端工作区失败：{message}',
@@ -109,6 +114,7 @@ export const zh = {
   'machine.npmNetwork': 'npm 网络配置：{mode}',
   'machine.npmRegistry': 'npm 源：{registry}',
   'machine.nodeMirror': 'Node 源：{mirror}',
+  'machine.envVars': '环境变量：{names}',
   'machine.credentialMode': '凭据：{mode}',
   'credential.short.remoteNative': '远端托管',
   'credential.short.localEnv': '本地环境变量',

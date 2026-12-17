@@ -73,6 +73,8 @@ const CSS = `
 .drw-mono { font-family: var(--dsh-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
 .drw-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .drw-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.drw-env-row { display: flex; align-items: center; gap: 6px; }
+.drw-env-row .drw-input { flex: 1 1 0; min-width: 0; }
 .drw-field label { font-size: 12.5px; color: var(--drw-muted); font-weight: 550; }
 .drw-input, .drw-select { border: 1px solid var(--drw-border); background: var(--drw-bg); border-radius: 8px; padding: 7px 10px; min-height: 34px; color: var(--drw-text); width: 100%; }
 .drw-input:focus, .drw-select:focus { outline: 2px solid var(--drw-accent-soft); border-color: var(--drw-accent); }

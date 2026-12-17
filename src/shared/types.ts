@@ -25,6 +25,8 @@ export interface MachineConfig {
   npmRegistry?: string
   /** Optional Node.js download mirror base URL (layout `<base>/v<version>/<file>`); empty means the built-in sources. */
   nodeMirror?: string
+  /** Custom environment variables injected into the remote DSH runtime launch (plugin-managed variables win). */
+  envVars?: Record<string, string>
   credentialMode: CredentialMode
 }
 
@@ -53,6 +55,7 @@ export interface MachineInfo {
   installNetwork: InstallNetwork
   npmRegistry?: string
   nodeMirror?: string
+  envVars?: Record<string, string>
   credentialMode: CredentialMode
   /** Hidden from the host list; the host remains usable and can be shown again. */
   hidden?: boolean
@@ -77,6 +80,7 @@ export interface MachineAddInput extends MachineConnectionPatch {
   installNetwork?: InstallNetwork
   npmRegistry?: string
   nodeMirror?: string
+  envVars?: Record<string, string>
   credentialMode?: CredentialMode
 }
 

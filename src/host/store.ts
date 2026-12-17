@@ -25,6 +25,7 @@ export interface MachineConfigRecord {
   installNetwork?: InstallNetwork
   npmRegistry?: string
   nodeMirror?: string
+  envVars?: Record<string, string>
   credentialMode?: CredentialMode
 }
 
@@ -160,6 +161,14 @@ export function createLocalStore(dataDir: string): LocalStore {
           if (record.installNetwork === 'direct' || record.installNetwork === 'tunnel') entry.installNetwork = record.installNetwork
           if (typeof record.npmRegistry === 'string' && record.npmRegistry.trim() !== '') entry.npmRegistry = record.npmRegistry.trim()
           if (typeof record.nodeMirror === 'string' && record.nodeMirror.trim() !== '') entry.nodeMirror = record.nodeMirror.trim()
+          if (record.envVars !== null && typeof record.envVars === 'object' && !Array.isArray(record.envVars)) {
+            const envVars: Record<string, string> = {}
+            for (const [key, value] of Object.entries(record.envVars as Record<string, unknown>)) {
+              const name = key.trim()
+              if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && typeof value === 'string') envVars[name] = value
+            }
+            if (Object.keys(envVars).length > 0) entry.envVars = envVars
+          }
           if (
             record.credentialMode === 'local-env' ||
             record.credentialMode === 'local-proxy' ||

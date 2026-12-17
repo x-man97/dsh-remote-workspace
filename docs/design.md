@@ -248,8 +248,9 @@ PATH=<runtimeBin>:<managedPnpmBin>:$PATH \
 ```
 
 - 凭据按设置页选择的模式额外注入（`remote-native` 不注入；`local-env` 注入本地密钥环境变量；`local-proxy` 先建立反向隧道并注入占位凭据/路由，见 4.6）。
+- 主机配置里的**自定义环境变量**（键→值，如 `NODE_OPTIONS=--report-exclude-network`）并入启动环境：仅注入远端 DSH 运行时进程（不影响安装阶段与本地宿主）；插件管理的凭据/代理/npm 源变量优先，`DSH_HOME` / `DSH_AGENTS_HOME` 为保留键禁止自定义；键需匹配 `[A-Za-z_][A-Za-z0-9_]*`。其集合记录在 `run/remote.json` 的 `envVars`，与主机配置不一致时下次连接自动重启远端运行时。
 - 以分离会话方式启动（`setsid` + stdio 重定向到 `logs/runtime.log`），通过 SSH exec 读取日志/输出直到出现形如 `dsh web: http://127.0.0.1:<remotePort>/?token=<launchToken>` 的启动行（冷启动超时如 180s）；解析 `remotePort` 与 token。
-- 原子写 `run/remote.json`（`0600`）：`{ pid, version, remotePort, localPort, launchUrl, startedAt, owner, container }`。token 不写本地日志、不出现在界面。
+- 原子写 `run/remote.json`（`0600`）：`{ pid, version, remotePort, localPort, launchUrl, startedAt, owner, container, proxyPort?, npmRegistry?, envVars?, credentialMode? }`。token 不写本地日志、不出现在界面。
 - 健康检查：经隧道 `GET /`（带 token）应得 303 + `Set-Cookie`；随后 `POST /api/pluginManager/listBundles` 验证 API 可用。
 - **复用**：`run/remote.json` 存在、pid 存活、版本等于目标版本、`localPort` 与凭据模式相同 → 直接复用，不重启；`localPort`/版本/凭据模式变化 → 走停止再启动；`localPort` 被占且无法释放 → 提示 `TUNNEL_PORT_IN_USE` 并允许在机器设置里改端口（会触发运行时重启）。
 - **并发**：远端 `run/remote.lock` 用目录/文件锁串行化多控制端启动；后到者等待后加入同一运行时（读取 run 文件）。
