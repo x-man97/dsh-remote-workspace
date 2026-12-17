@@ -1,0 +1,279 @@
+import { createElement, useEffect, useRef, type ReactElement } from 'react'
+
+import { t, useI18n } from './i18n'
+
+export interface RemoteTab {
+  id: string
+  machineId: string
+  machineName: string
+  title: string
+  url: string
+  lease?: string
+  partition?: string
+}
+
+export interface TabStatus {
+  state: 'loading' | 'ready' | 'error'
+  detail?: string
+}
+
+interface WebviewElement extends HTMLElement {
+  loadURL(url: string): Promise<void>
+  reload(): void
+  getURL(): string
+  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
+}
+
+const READY_PROBE =
+  '(document.getElementById("root")?.childElementCount ?? 0) || (document.getElementById("app")?.childElementCount ?? 0)'
+
+function RemoteWebview(props: {
+  tab: RemoteTab
+  active: boolean
+  reloadKey: number
+  onStatus: (tabId: string, status: TabStatus) => void
+}): ReactElement {
+  const ref = useRef<WebviewElement | null>(null)
+  const statusRef = useRef(props.onStatus)
+  statusRef.current = props.onStatus
+  const domReadyRef = useRef(false)
+
+  useEffect(() => {
+    const el = ref.current
+    if (el === null || props.tab.lease === undefined) return
+    let disposed = false
+    let started = false
+    let probeTimer: number | undefined
+    let failCount = 0
+    const stopProbe = (): void => {
+      if (probeTimer !== undefined) {
+        window.clearInterval(probeTimer)
+        probeTimer = undefined
+      }
+    }
+    const startProbe = (): void => {
+      stopProbe()
+      let tries = 0
+      probeTimer = window.setInterval(() => {
+        if (disposed) {
+          stopProbe()
+          return
+        }
+        tries += 1
+        void el
+          .executeJavaScript(READY_PROBE, false)
+          .then((value) => {
+            if (disposed) return
+            if (typeof value === 'number' && value > 0) {
+              stopProbe()
+              statusRef.current(props.tab.id, { state: 'ready' })
+            } else if (tries >= 40) {
+              stopProbe()
+            }
+          })
+          .catch(() => {
+            if (tries >= 40) stopProbe()
+          })
+      }, 700)
+    }
+    const load = (): void => {
+      if (disposed || started) return
+      started = true
+      statusRef.current(props.tab.id, { state: 'loading' })
+      el.loadURL(props.tab.url)
+        .then(() => {
+          if (!disposed) startProbe()
+        })
+        .catch((error: unknown) => {
+          if (disposed) return
+          statusRef.current(props.tab.id, {
+            state: 'error',
+            detail: error instanceof Error ? error.message : String(error),
+          })
+        })
+    }
+    const onDomReady = (): void => {
+      domReadyRef.current = true
+      load()
+    }
+    const onFail = (event: { isMainFrame?: boolean; errorDescription?: string; errorCode?: number }): void => {
+      if (event?.isMainFrame === false) return
+      failCount += 1
+      if (failCount > 3) return
+      statusRef.current(props.tab.id, {
+        state: 'error',
+        detail: event?.errorDescription ?? t('remoteWindow.loadFailedCode', { code: String(event?.errorCode ?? '') }),
+      })
+    }
+    el.addEventListener('dom-ready', onDomReady)
+    el.addEventListener('did-fail-load', onFail as EventListener)
+    // Re-opened tab targeting a new URL after the initial dom-ready already fired.
+    if (domReadyRef.current) load()
+    return () => {
+      disposed = true
+      stopProbe()
+      el.removeEventListener('dom-ready', onDomReady)
+      el.removeEventListener('did-fail-load', onFail as EventListener)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.tab.id, props.tab.lease, props.tab.url])
+
+  const lastReload = useRef(props.reloadKey)
+  useEffect(() => {
+    if (props.reloadKey === lastReload.current) return
+    lastReload.current = props.reloadKey
+    const el = ref.current
+    if (el === null) return
+    statusRef.current(props.tab.id, { state: 'loading' })
+    try {
+      el.reload()
+    } catch {
+      // ignore; the next manual reload can retry
+    }
+  }, [props.reloadKey, props.tab.id])
+
+  return createElement('webview' as unknown as string, {
+    ref,
+    key: props.tab.id,
+    class: 'drw-webview',
+    style: {
+      display: props.active ? 'flex' : 'none',
+      flex: 1,
+      width: '100%',
+      height: '100%',
+      border: 'none',
+      background: '#0e1116',
+    },
+    name: props.tab.lease ?? '',
+    partition: props.tab.partition ?? '',
+    allowpopups: '',
+    src: props.tab.lease === undefined ? 'about:blank' : `about:blank#${props.tab.lease}`,
+  })
+}
+
+export function RemoteWindow(props: {
+  tabs: RemoteTab[]
+  activeTabId: string | null
+  visible: boolean
+  statuses: Record<string, TabStatus>
+  reloadKeys: Record<string, number>
+  onSelect: (tabId: string) => void
+  onSelectLocal: () => void
+  onCloseTab: (tabId: string) => void
+  onDisconnect: (tab: RemoteTab) => void
+  onStopRuntime: (tab: RemoteTab) => void
+  onReload: (tab: RemoteTab) => void
+  onStatus: (tabId: string, status: TabStatus) => void
+}): ReactElement | null {
+  const t = useI18n()
+  const hasTabs = props.tabs.length > 0
+  useEffect(() => {
+    document.body.classList.toggle('drw-has-shell', hasTabs)
+  }, [hasTabs])
+  useEffect(
+    () => () => {
+      document.body.classList.remove('drw-has-shell')
+    },
+    [],
+  )
+  if (!hasTabs) return null
+  const active = props.tabs.find((tab) => tab.id === props.activeTabId) ?? props.tabs[0]!
+  const activeStatus = props.statuses[active.id]
+  const remoteShown = props.visible
+  return (
+    <>
+      <div className="drw-shell-bar">
+        <div className="drw-shell-tabs">
+          <div
+            className="drw-shell-tab"
+            data-active={!remoteShown}
+            role="button"
+            tabIndex={0}
+            title={t('remoteWindow.localTabTitle')}
+            onClick={props.onSelectLocal}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') props.onSelectLocal()
+            }}
+          >
+            <span>{t('remoteWindow.localTab')}</span>
+          </div>
+          {props.tabs.map((tab) => (
+            <div
+              key={tab.id}
+              className="drw-shell-tab"
+              data-active={remoteShown && tab.id === active.id}
+              role="button"
+              tabIndex={0}
+              title={`${tab.title} · ${tab.machineName}`}
+              onClick={() => props.onSelect(tab.id)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') props.onSelect(tab.id)
+              }}
+            >
+              <span
+                className="drw-dot"
+                data-state={
+                  props.statuses[tab.id]?.state === 'ready'
+                    ? 'connected'
+                    : props.statuses[tab.id]?.state === 'error'
+                      ? 'failed'
+                      : 'starting'
+                }
+              />
+              <span>{tab.title}</span>
+              <button
+                className="drw-shell-tab-x"
+                title={t('remoteWindow.closeTabTitle')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  props.onCloseTab(tab.id)
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+        {remoteShown && (
+          <div className="drw-shell-actions">
+            <button className="drw-shell-btn" onClick={() => props.onReload(active)} title={t('remoteWindow.reloadTitle')}>
+              {t('common.refresh')}
+            </button>
+            <button className="drw-shell-btn" onClick={() => props.onDisconnect(active)}>
+              {t('common.disconnect')}
+            </button>
+            <button className="drw-shell-btn drw-shell-btn-danger" onClick={() => props.onStopRuntime(active)}>
+              {t('common.stopRuntime')}
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="drw-overlay-body" style={{ display: remoteShown ? 'flex' : 'none' }}>
+        {props.tabs.map((tab) => (
+          <div className="drw-overlay-view" key={tab.id} style={{ display: tab.id === active.id ? 'flex' : 'none' }}>
+            <RemoteWebview
+              tab={tab}
+              active={tab.id === active.id}
+              reloadKey={props.reloadKeys[tab.machineId] ?? 0}
+              onStatus={props.onStatus}
+            />
+          </div>
+        ))}
+        {activeStatus?.state === 'loading' && (
+          <div className="drw-overlay-status">
+            <div>{t('remoteWindow.loading')}</div>
+            <div className="drw-hint">{t('remoteWindow.loadingHint')}</div>
+          </div>
+        )}
+        {activeStatus?.state === 'error' && (
+          <div className="drw-overlay-status" style={{ pointerEvents: 'auto' }}>
+            <div>{t('remoteWindow.loadError', { detail: activeStatus.detail ?? t('common.unknownError') })}</div>
+            <button className="drw-shell-btn" onClick={() => props.onReload(active)}>
+              {t('remoteWindow.retry')}
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

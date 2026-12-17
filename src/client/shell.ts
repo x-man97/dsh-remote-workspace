@@ -1,0 +1,347 @@
+import type {
+  ApplyRequest,
+  MachineInfo,
+  MachineStatus,
+  OperationSnapshot,
+  OpenWindowResult,
+  WindowMode,
+} from '../shared/types'
+import { apiGet, apiPost } from './api'
+import { t } from './i18n'
+import type { RemoteTab, TabStatus } from './RemoteWindow'
+
+export type PanelTab = 'workspaces' | 'plugins' | 'logs' | 'settings'
+
+export interface ShellState {
+  panelTab: PanelTab
+  tabs: RemoteTab[]
+  activeTabId: string | null
+  overlayVisible: boolean
+  statuses: Record<string, TabStatus>
+  reloadKeys: Record<string, number>
+  externalUrls: Record<string, string>
+  operation: OperationSnapshot | undefined
+  operations: OperationSnapshot[]
+  lastApply: { machineId: string; body: ApplyRequest } | undefined
+  toast: string | undefined
+  refreshTick: number
+}
+
+let state: ShellState = {
+  panelTab: 'workspaces',
+  tabs: [],
+  activeTabId: null,
+  overlayVisible: false,
+  statuses: {},
+  reloadKeys: {},
+  externalUrls: {},
+  operation: undefined,
+  operations: [],
+  lastApply: undefined,
+  toast: undefined,
+  refreshTick: 0,
+}
+
+const listeners = new Set<() => void>()
+
+export function subscribeShell(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export function getShellState(): ShellState {
+  return state
+}
+
+function patch(next: Partial<ShellState>): void {
+  state = { ...state, ...next }
+  for (const listener of listeners) listener()
+}
+
+function patchWith(update: (current: ShellState) => Partial<ShellState>): void {
+  patch(update(state))
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function desktopBridge(): {
+  acquire?: (workspace: string) => Promise<{ lease?: string; partition?: string }>
+  release?: (lease: string) => Promise<unknown>
+  onOpenRequested?: (lease: string, listener: (url: string) => void) => unknown
+} | undefined {
+  if (typeof window === 'undefined') return undefined
+  const bridge = (window as unknown as { dshDesktop?: { browser?: unknown } }).dshDesktop?.browser
+  return bridge !== null && typeof bridge === 'object' ? (bridge as never) : undefined
+}
+
+// ── toast ───────────────────────────────────────────────────────────────
+
+let toastTimer: number | undefined
+
+export function shellToast(message: string): void {
+  patch({ toast: message })
+  if (toastTimer !== undefined) window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => {
+    patch({ toast: undefined })
+  }, 4200)
+}
+
+// ── operations ──────────────────────────────────────────────────────────
+
+function withOperation(current: ShellState, snap: OperationSnapshot): OperationSnapshot[] {
+  const index = current.operations.findIndex((item) => item.opId === snap.opId)
+  const operations =
+    index === -1
+      ? [snap, ...current.operations]
+      : current.operations.map((item) => (item.opId === snap.opId ? snap : item))
+  return operations.slice(0, 30)
+}
+
+function upsertOperation(snap: OperationSnapshot): void {
+  patchWith((current) => ({
+    operation: snap,
+    operations: withOperation(current, snap),
+  }))
+}
+
+function finishOperation(snap: OperationSnapshot): void {
+  patchWith((current) => {
+    const next: Partial<ShellState> = {
+      operation: snap,
+      operations: withOperation(current, snap),
+      refreshTick: current.refreshTick + 1,
+    }
+    if (snap.kind === 'apply' && snap.machineId !== undefined && snap.state === 'done') {
+      next.reloadKeys = {
+        ...current.reloadKeys,
+        [snap.machineId]: (current.reloadKeys[snap.machineId] ?? 0) + 1,
+      }
+    }
+    return next
+  })
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export async function watchOperation(opId: string): Promise<void> {
+  try {
+    for (;;) {
+      const snap = await apiGet<OperationSnapshot>(`/operation?opId=${encodeURIComponent(opId)}`)
+      if (snap.state !== 'running') {
+        finishOperation(snap)
+        return
+      }
+      upsertOperation(snap)
+      await sleep(900)
+    }
+  } catch (error) {
+    shellToast(t('shell.watchFailed', { message: messageOf(error) }))
+  }
+}
+
+export async function waitForOperation(opId: string): Promise<OperationSnapshot> {
+  for (let i = 0; i < 2400; i += 1) {
+    const snap = await apiGet<OperationSnapshot>(`/operation?opId=${encodeURIComponent(opId)}`)
+    if (snap.state !== 'running') {
+      finishOperation(snap)
+      return snap
+    }
+    upsertOperation(snap)
+    await sleep(900)
+  }
+  throw new Error(t('shell.waitTimeout'))
+}
+
+
+export async function connectMachine(machineId: string, wait: boolean): Promise<OperationSnapshot | undefined> {
+  const { opId } = await apiPost<{ opId: string }>('/connect', { machineId })
+  if (wait) return waitForOperation(opId)
+  void watchOperation(opId)
+  return undefined
+}
+
+export function connectMachineInBackground(machineId: string): void {
+  void connectMachine(machineId, false).catch((error: unknown) =>
+    shellToast(t('shell.connectFailed', { message: messageOf(error) })),
+  )
+}
+
+export function stopMachineRuntime(machineId: string): void {
+  void apiPost<{ opId: string }>('/runtime/stop', { machineId })
+    .then(({ opId }) => watchOperation(opId))
+    .catch((error: unknown) => shellToast(messageOf(error)))
+}
+
+export async function applyPlugins(machineId: string, body: ApplyRequest): Promise<void> {
+  patch({ lastApply: { machineId, body } })
+  const { opId } = await apiPost<{ opId: string }>('/plugins/apply', { machineId, ...body })
+  void watchOperation(opId)
+}
+
+export function retryApproveBuilds(): void {
+  const last = state.lastApply
+  if (last === undefined) return
+  void apiPost<{ opId: string }>('/plugins/apply', {
+    machineId: last.machineId,
+    ...last.body,
+    autoApproveBuilds: true,
+  })
+    .then(({ opId }) => watchOperation(opId))
+    .catch((error: unknown) => shellToast(messageOf(error)))
+}
+
+// ── remote tabs & window ────────────────────────────────────────────────
+
+export function setPanelTab(panelTab: PanelTab): void {
+  if (state.panelTab === panelTab) return
+  patch({ panelTab })
+}
+
+export function selectShellTab(tabId: string): void {
+  patch({ activeTabId: tabId, overlayVisible: true })
+}
+
+export function selectLocalTab(): void {
+  patch({ overlayVisible: false })
+}
+
+export function setTabStatus(tabId: string, status: TabStatus): void {
+  const current = state.statuses[tabId]
+  if (current?.state === status.state && current.detail === status.detail) return
+  patchWith((s) => ({ statuses: { ...s.statuses, [tabId]: status } }))
+}
+
+export function reloadTab(machineId: string): void {
+  patchWith((s) => ({ reloadKeys: { ...s.reloadKeys, [machineId]: (s.reloadKeys[machineId] ?? 0) + 1 } }))
+}
+
+export async function closeRemoteTab(tabId: string): Promise<void> {
+  const tab = state.tabs.find((item) => item.id === tabId)
+  if (tab === undefined) return
+  const bridge = desktopBridge()
+  if (tab.lease !== undefined && typeof bridge?.release === 'function') {
+    try {
+      await bridge.release(tab.lease)
+    } catch {
+      // ignore lease release failures
+    }
+  }
+  const remaining = state.tabs.filter((item) => item.id !== tabId)
+  const statuses = { ...state.statuses }
+  delete statuses[tabId]
+  patchWith((s) => ({
+    tabs: remaining,
+    statuses,
+    activeTabId: s.activeTabId === tabId ? (remaining[0]?.id ?? null) : s.activeTabId,
+    overlayVisible: remaining.length === 0 ? false : s.overlayVisible,
+    refreshTick: s.refreshTick + 1,
+  }))
+  try {
+    await apiPost('/disconnect', { machineId: tab.machineId })
+  } catch {
+    // disconnect is best effort
+  }
+}
+
+export async function disconnectTab(tab: RemoteTab): Promise<void> {
+  await closeRemoteTab(tab.id)
+  shellToast(t('shell.tabClosed', { title: tab.title }))
+}
+
+export async function stopRuntimeForTab(tab: RemoteTab): Promise<void> {
+  await closeRemoteTab(tab.id)
+  stopMachineRuntime(tab.machineId)
+}
+
+export async function openRemote(
+  machine: MachineInfo & { status?: MachineStatus },
+  windowMode: WindowMode,
+): Promise<void> {
+  const bridge = desktopBridge()
+  const useOverlay = (windowMode === 'auto' || windowMode === 'overlay') && bridge !== undefined && typeof bridge.acquire === 'function'
+
+  // Browser mode: reserve the new tab synchronously inside the click gesture so popup blockers
+  // don't drop it while the connect/open requests run.
+  let placeholder: Window | null = null
+  if (!useOverlay) {
+    try {
+      placeholder = window.open('about:blank', '_blank')
+      if (placeholder !== null) {
+        placeholder.opener = null
+        try {
+          placeholder.document.title = t('shell.connectingTitle')
+          const line = placeholder.document.createElement('p')
+          line.setAttribute('style', 'font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;color:#18202c;padding:24px')
+          line.textContent = t('shell.connectingBody')
+          placeholder.document.body.replaceChildren(line)
+        } catch {
+          // ignore placeholder document access failures
+        }
+      }
+    } catch {
+      placeholder = null
+    }
+  }
+
+  try {
+    if (machine.status?.state !== 'connected') {
+      const snap = await connectMachine(machine.id, true)
+      if (snap === undefined || snap.state !== 'done') {
+        placeholder?.close()
+        shellToast(t('shell.connectFailed', { message: snap?.error ?? t('common.unknownError') }))
+        return
+      }
+    }
+    const result = await apiPost<OpenWindowResult>('/open', { machineId: machine.id })
+    if (!useOverlay) {
+      patchWith((s) => ({
+        externalUrls: { ...s.externalUrls, [machine.id]: result.url },
+        refreshTick: s.refreshTick + 1,
+      }))
+      if (placeholder !== null && !placeholder.closed) {
+        placeholder.location.href = result.url
+      } else {
+        const win = window.open(result.url, '_blank', 'noopener')
+        if (win === null) shellToast(t('shell.popupBlocked'))
+      }
+      shellToast(t('shell.openedInBrowser'))
+      return
+    }
+    const existing = state.tabs.find((item) => item.machineId === machine.id)
+    if (existing !== undefined) {
+      patchWith((s) => ({
+        tabs: s.tabs.map((item) => (item.id === existing.id ? { ...item, url: result.url, title: machine.name } : item)),
+        activeTabId: existing.id,
+        overlayVisible: true,
+        refreshTick: s.refreshTick + 1,
+      }))
+      return
+    }
+    const leaseResult = (await bridge.acquire!(`dsh-remote-workspace:${machine.id}`)) ?? {}
+    const tabId = `rt-${machine.id}`
+    const newTab: RemoteTab = {
+      id: tabId,
+      machineId: machine.id,
+      machineName: machine.name,
+      title: machine.name,
+      url: result.url,
+      ...(typeof leaseResult.lease === 'string' ? { lease: leaseResult.lease } : {}),
+      ...(typeof leaseResult.partition === 'string' ? { partition: leaseResult.partition } : {}),
+    }
+    patchWith((s) => ({
+      tabs: [...s.tabs.filter((item) => item.machineId !== machine.id), newTab],
+      activeTabId: tabId,
+      overlayVisible: true,
+      refreshTick: s.refreshTick + 1,
+    }))
+  } catch (error) {
+    placeholder?.close()
+    shellToast(t('shell.openFailed', { message: messageOf(error) }))
+  }
+}

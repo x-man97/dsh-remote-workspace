@@ -1,0 +1,206 @@
+import type { ApplyRequest, PlanRequest, Settings } from '../shared/types.js'
+import { ROUTE_PREFIX } from '../shared/types.js'
+import { ServiceError } from './errors.js'
+import { createTranslator, LOCALE_HEADER, type Translator } from './i18n.js'
+import type { RemoteWorkspaceService } from './service.js'
+import { errorMessage } from './util.js'
+
+interface RouteDef {
+  path: string
+  methods: ('GET' | 'POST' | 'PUT' | 'DELETE')[]
+  requestBody: 'buffered' | 'stream'
+  fetch: (request: Request) => Promise<Response>
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  })
+}
+
+async function readJson(request: Request, t: Translator): Promise<Record<string, unknown>> {
+  const text = await request.text()
+  if (text.trim() === '') return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new ServiceError('INVALID_BODY', t('error.invalidJson'))
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ServiceError('INVALID_BODY', t('error.invalidBodyObject'))
+  }
+  return parsed as Record<string, unknown>
+}
+
+function requireString(body: Record<string, unknown>, key: string, t: Translator): string {
+  const value = body[key]
+  if (typeof value !== 'string' || value.trim() === '') throw new ServiceError('INVALID_BODY', t('error.missingParam', { key }))
+  return value
+}
+
+function statusOf(error: unknown): number {
+  if (error instanceof ServiceError) {
+    if (error.code === 'UNKNOWN_MACHINE' || error.code === 'UNKNOWN_WORKSPACE' || error.code === 'UNKNOWN_OPERATION') {
+      return 404
+    }
+    return 400
+  }
+  return 500
+}
+
+function handler(
+  fn: (request: Request, body: Record<string, unknown>, t: Translator) => Promise<unknown> | unknown,
+): RouteDef['fetch'] {
+  return async (request: Request): Promise<Response> => {
+    const t = createTranslator(request.headers.get(LOCALE_HEADER))
+    try {
+      const body = request.method === 'GET' ? {} : await readJson(request, t)
+      const value = await fn(request, body, t)
+      return json(200, { ok: true, value })
+    } catch (error) {
+      const code = error instanceof ServiceError ? error.code : 'INTERNAL'
+      return json(statusOf(error), { ok: false, error: { code, message: errorMessage(error) } })
+    }
+  }
+}
+
+export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
+  return [
+    {
+      path: `${ROUTE_PREFIX}/state`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, _body, t) => service.getStateView(t.locale)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/settings`,
+      methods: ['GET', 'PUT'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body) => {
+        if (Object.keys(body).length === 0) return service.getSettings()
+        return service.updateSettings(body as Partial<Settings>)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/machines`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) =>
+        service.addManualMachine(
+          {
+            ...(typeof body.name === 'string' ? { name: body.name } : {}),
+            ...(typeof body.host === 'string' ? { host: body.host } : {}),
+            ...(typeof body.port === 'number' ? { port: body.port } : {}),
+            ...(typeof body.user === 'string' ? { user: body.user } : {}),
+            ...(typeof body.identityFile === 'string' ? { identityFile: body.identityFile } : {}),
+          },
+          t,
+        ),
+      ),
+    },
+    {
+      path: `${ROUTE_PREFIX}/machines/remove`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        service.removeManualMachine(requireString(body, 'id', t), t)
+        return { removed: true }
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/machines/network`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) =>
+        service.setMachineConfig(
+          requireString(body, 'machineId', t),
+          {
+            ...(body.installNetwork !== undefined ? { installNetwork: body.installNetwork } : {}),
+            ...(body.npmRegistry !== undefined ? { npmRegistry: body.npmRegistry } : {}),
+          },
+          t,
+        ),
+      ),
+    },
+    {
+      path: `${ROUTE_PREFIX}/workspaces/remote`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({
+        workspaces: await service.getRemoteWorkspaces(requireString(body, 'machineId', t), t),
+      })),
+    },
+    {
+      path: `${ROUTE_PREFIX}/connect`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({ opId: service.connect(requireString(body, 'machineId', t), t) })),
+    },
+    {
+      path: `${ROUTE_PREFIX}/disconnect`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        service.disconnect(requireString(body, 'machineId', t))
+        return { disconnected: true }
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/runtime/stop`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({ opId: service.stopRuntime(requireString(body, 'machineId', t), t) })),
+    },
+    {
+      path: `${ROUTE_PREFIX}/open`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => service.openWindow(requireString(body, 'machineId', t), t)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/plugins`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => service.getRemotePluginsView(requireString(body, 'machineId', t), t)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/plugins/plan`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const machineId = requireString(body, 'machineId', t)
+        const request: PlanRequest = {
+          plugins: Array.isArray(body.plugins) ? (body.plugins as PlanRequest['plugins']) : [],
+          conflictPolicy: body.conflictPolicy === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote',
+        }
+        return service.plan(machineId, request, t)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/plugins/apply`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const machineId = requireString(body, 'machineId', t)
+        const request: ApplyRequest = {
+          plugins: Array.isArray(body.plugins) ? (body.plugins as ApplyRequest['plugins']) : [],
+          conflictPolicy: body.conflictPolicy === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote',
+        }
+        const autoApproveBuilds = body.autoApproveBuilds === true
+        return { opId: service.apply(machineId, request, { autoApproveBuilds }, t) }
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/operation`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: handler(async (request, _body, t) => {
+        const opId = new URL(request.url).searchParams.get('opId')
+        if (opId === null || opId === '') throw new ServiceError('INVALID_BODY', t('error.missingParam', { key: 'opId' }))
+        return service.getOperation(opId, t)
+      }),
+    },
+  ]
+}

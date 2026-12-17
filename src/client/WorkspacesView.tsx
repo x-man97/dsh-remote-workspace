@@ -1,0 +1,431 @@
+import { useEffect, useState, type ReactElement } from 'react'
+
+import type { InstallNetwork, MachineInfo, MachineState, MachineStateView, RemoteWorkspaceInfo } from '../shared/types'
+import { apiPost } from './api'
+import { useI18n, type I18nKey } from './i18n'
+
+const STATE_KEY: Record<MachineState, I18nKey> = {
+  disconnected: 'state.disconnected',
+  checking: 'state.checking',
+  provisioning: 'state.provisioning',
+  starting: 'state.starting',
+  tunnelling: 'state.tunnelling',
+  connected: 'state.connected',
+  failed: 'state.failed',
+}
+
+function stateTone(state: MachineState): string {
+  if (state === 'connected') return 'ok'
+  if (state === 'failed') return 'danger'
+  if (state === 'disconnected') return ''
+  return 'warn'
+}
+
+interface RemoteWsState {
+  loading?: boolean
+  data?: RemoteWorkspaceInfo[]
+  error?: string
+}
+
+function AddMachineForm(props: {
+  onSubmit: (input: { name?: string; host: string; port: number; user: string; identityFile?: string }) => Promise<void>
+  onCancel?: () => void
+  onToast: (message: string) => void
+}): ReactElement {
+  const t = useI18n()
+  const [name, setName] = useState('')
+  const [host, setHost] = useState('')
+  const [port, setPort] = useState('22')
+  const [user, setUser] = useState('')
+  const [identityFile, setIdentityFile] = useState('')
+  const [error, setError] = useState<string | undefined>()
+  const [busy, setBusy] = useState(false)
+  const submit = async (): Promise<void> => {
+    setError(undefined)
+    setBusy(true)
+    try {
+      await props.onSubmit({
+        ...(name.trim() === '' ? {} : { name: name.trim() }),
+        host: host.trim(),
+        port: Number(port),
+        user: user.trim(),
+        ...(identityFile.trim() === '' ? {} : { identityFile: identityFile.trim() }),
+      })
+      setName('')
+      setHost('')
+      setPort('22')
+      setUser('')
+      setIdentityFile('')
+      props.onToast(t('addMachine.added'))
+      props.onCancel?.()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="drw-panel">
+      <div className="drw-panel-title">{t('addMachine.title')}</div>
+      <div className="drw-grid">
+        <div className="drw-field">
+          <label>{t('addMachine.host')}</label>
+          <input className="drw-input" value={host} onChange={(event) => setHost(event.target.value)} placeholder={t('addMachine.hostPlaceholder')} />
+        </div>
+        <div className="drw-field">
+          <label>{t('addMachine.user')}</label>
+          <input className="drw-input" value={user} onChange={(event) => setUser(event.target.value)} placeholder="dev" />
+        </div>
+        <div className="drw-field">
+          <label>{t('addMachine.port')}</label>
+          <input className="drw-input" value={port} onChange={(event) => setPort(event.target.value)} placeholder="22" />
+        </div>
+        <div className="drw-field">
+          <label>{t('addMachine.name')}</label>
+          <input className="drw-input" value={name} onChange={(event) => setName(event.target.value)} placeholder={t('addMachine.namePlaceholder')} />
+        </div>
+        <div className="drw-field" style={{ gridColumn: '1 / -1' }}>
+          <label>{t('addMachine.identityFile')}</label>
+          <input className="drw-input drw-mono" value={identityFile} onChange={(event) => setIdentityFile(event.target.value)} placeholder="~/.ssh/id_ed25519" />
+        </div>
+      </div>
+      {error !== undefined && <div className="drw-errorbox" style={{ marginTop: 6 }}>{error}</div>}
+      <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+        <button className="drw-btn drw-btn-primary" onClick={() => { void submit() }} disabled={busy || host.trim() === '' || user.trim() === ''}>
+          {busy ? t('addMachine.adding') : t('addMachine.submit')}
+        </button>
+        {props.onCancel !== undefined && (
+          <button className="drw-btn" onClick={props.onCancel} disabled={busy}>
+            {t('common.cancel')}
+          </button>
+        )}
+      </div>
+      <div className="drw-hint" style={{ marginTop: 8 }}>
+        {t('addMachine.hint')}
+      </div>
+    </div>
+  )
+}
+
+function NetworkDialog(props: {
+  machine: MachineInfo
+  onClose: () => void
+  onSave: (machineId: string, patch: { installNetwork: InstallNetwork; npmRegistry?: string }) => Promise<void>
+}): ReactElement {
+  const t = useI18n()
+  const [installNetwork, setInstallNetwork] = useState<InstallNetwork>(props.machine.installNetwork === 'tunnel' ? 'tunnel' : 'direct')
+  const [npmRegistry, setNpmRegistry] = useState(props.machine.npmRegistry ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+  const save = async (): Promise<void> => {
+    setSaving(true)
+    setError(undefined)
+    try {
+      const trimmed = npmRegistry.trim()
+      await props.onSave(props.machine.id, {
+        installNetwork,
+        ...(trimmed === '' ? { npmRegistry: '' } : { npmRegistry: trimmed }),
+      })
+      props.onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div
+      className="drw-modal-mask"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !saving) props.onClose()
+      }}
+    >
+      <div className="drw-modal" role="dialog" aria-modal="true" style={{ width: 'min(560px, 100%)' }}>
+        <div className="drw-modal-head">
+          <div>
+            <div className="drw-modal-title">{t('network.title', { name: props.machine.name })}</div>
+            <div className="drw-hint">{t('network.subtitle')}</div>
+          </div>
+          <button className="drw-btn drw-btn-sm drw-btn-ghost" onClick={props.onClose} disabled={saving}>
+            ✕
+          </button>
+        </div>
+        <div className="drw-modal-body">
+          <div className="drw-field">
+            <label htmlFor="drw-machine-network">{t('network.mode')}</label>
+            <select
+              id="drw-machine-network"
+              className="drw-select"
+              value={installNetwork}
+              onChange={(event) => setInstallNetwork(event.target.value === 'direct' ? 'direct' : 'tunnel')}
+            >
+              <option value="direct">{t('network.direct')}</option>
+              <option value="tunnel">{t('network.tunnel')}</option>
+            </select>
+          </div>
+          <div className="drw-field">
+            <label htmlFor="drw-machine-registry">{t('network.registry')}</label>
+            <input
+              id="drw-machine-registry"
+              className="drw-input drw-mono"
+              value={npmRegistry}
+              onChange={(event) => setNpmRegistry(event.target.value)}
+              placeholder="https://registry.npmmirror.com"
+            />
+            <span className="drw-hint">{t('network.registryHint')}</span>
+          </div>
+          {error !== undefined && <div className="drw-errorbox">{error}</div>}
+          <div className="drw-hint">{t('network.applyHint')}</div>
+        </div>
+        <div className="drw-modal-foot">
+          <button className="drw-btn" onClick={props.onClose} disabled={saving}>
+            {t('common.cancel')}
+          </button>
+          <button className="drw-btn drw-btn-primary" onClick={() => { void save() }} disabled={saving}>
+            {saving ? t('common.saving') : t('common.save')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function WorkspacesView(props: {
+  view: MachineStateView
+  busyMachineId?: string
+  refreshTick: number
+  onRefresh: () => void
+  onConnect: (machineId: string) => void
+  onDisconnect: (machineId: string) => void
+  onStopRuntime: (machineId: string) => void
+  onOpen: (machine: MachineInfo) => void
+  onAddMachine: (input: { name?: string; host: string; port: number; user: string; identityFile?: string }) => Promise<void>
+  onRemoveMachine: (machineId: string) => Promise<void>
+  onSaveMachineNetwork: (machineId: string, patch: { installNetwork: InstallNetwork; npmRegistry?: string }) => Promise<void>
+  overlayMachineIds: string[]
+  externalUrls: Record<string, string>
+  onToast: (message: string) => void
+}): ReactElement {
+  const t = useI18n()
+  const { view } = props
+  const [addingMachine, setAddingMachine] = useState(view.machines.length === 0)
+  const [remoteWs, setRemoteWs] = useState<Record<string, RemoteWsState>>({})
+  const [reloadKey, setReloadKey] = useState(0)
+  const [networkDialogId, setNetworkDialogId] = useState<string | undefined>(undefined)
+  const busyMachineId = props.busyMachineId
+
+  const connectedKey = view.machines
+    .filter((machine) => machine.status.state === 'connected')
+    .map((machine) => machine.id)
+    .join('|')
+
+  useEffect(() => {
+    const ids = connectedKey === '' ? [] : connectedKey.split('|')
+    if (ids.length === 0) {
+      setRemoteWs((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+      return
+    }
+    let cancelled = false
+    for (const id of ids) {
+      setRemoteWs((prev) => ({ ...prev, [id]: { loading: true, error: undefined, ...(prev[id]?.data === undefined ? {} : { data: prev[id]!.data }) } }))
+      apiPost<{ workspaces: RemoteWorkspaceInfo[] }>('/workspaces/remote', { machineId: id })
+        .then((result) => {
+          if (cancelled) return
+          setRemoteWs((prev) => ({ ...prev, [id]: { loading: false, data: result.workspaces } }))
+        })
+        .catch((reason: unknown) => {
+          if (cancelled) return
+          const message = reason instanceof Error ? reason.message : String(reason)
+          setRemoteWs((prev) => ({ ...prev, [id]: { loading: false, error: message } }))
+        })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [connectedKey, reloadKey, props.refreshTick])
+
+  const reloadWorkspaces = (): void => {
+    props.onRefresh()
+    setReloadKey((value) => value + 1)
+  }
+
+  const renderWorkspaces = (machine: MachineInfo, connected: boolean): ReactElement => {
+    if (!connected) return <div className="drw-hint">{t('workspaces.connectHint')}</div>
+    const state = remoteWs[machine.id]
+    if (state?.error !== undefined) {
+      return (
+        <div className="drw-errorbox" style={{ marginTop: 0, marginBottom: 0, wordBreak: 'break-word' }}>
+          {t('workspaces.loadFailed', { message: state.error })}
+          {state.error.includes('404') ? t('workspaces.hostOutdated') : ''}{' '}
+          <button className="drw-btn drw-btn-sm" onClick={() => setReloadKey((value) => value + 1)}>
+            {t('common.retry')}
+          </button>
+        </div>
+      )
+    }
+    if (state?.data === undefined) return <div className="drw-hint">{t('workspaces.loading')}</div>
+    const list = state.data
+    if (list.length === 0) {
+      return <div className="drw-hint">{t('workspaces.empty')}</div>
+    }
+    return (
+      <>
+        {list.map((workspace, index) => (
+          <div
+            key={workspace.id}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '7px 0',
+              ...(index === 0 ? {} : { borderTop: '1px dashed var(--drw-border)' }),
+            }}
+          >
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontWeight: 560 }}>{workspace.title}</div>
+              <div className="drw-hint drw-mono" style={{ wordBreak: 'break-all' }}>
+                {t('workspaces.sessionCount', { path: workspace.path, count: workspace.sessionCount })}
+              </div>
+            </div>
+            <button className="drw-btn drw-btn-sm" onClick={() => props.onOpen(machine)}>
+              {t('common.open')}
+            </button>
+          </div>
+        ))}
+      </>
+    )
+  }
+
+  const networkMachine = networkDialogId === undefined ? undefined : view.machines.find((item) => item.id === networkDialogId)
+  return (
+    <>
+    <div className="drw-page">
+      <div className="drw-page-ops">
+        <div className="drw-toolbar">
+          <button className="drw-btn" onClick={() => setAddingMachine((value) => !value)}>
+            {t('addMachine.open')}
+          </button>
+          <button className="drw-btn" onClick={reloadWorkspaces}>
+            {t('common.refresh')}
+          </button>
+          <span className="drw-hint" style={{ marginLeft: 'auto' }}>
+            {t('workspaces.toolbarHint', { version: view.dshVersion })}
+          </span>
+        </div>
+        {addingMachine && (
+          <AddMachineForm
+            onSubmit={props.onAddMachine}
+            onCancel={view.machines.length === 0 ? undefined : () => setAddingMachine(false)}
+            onToast={props.onToast}
+          />
+        )}
+      </div>
+
+      <div className="drw-page-scroll">
+        {view.machines.length === 0 && !addingMachine && (
+          <div className="drw-empty">{t('workspaces.noMachines')}</div>
+        )}
+
+        {view.machines.map((machine) => {
+          const status = machine.status
+          const busy = busyMachineId === machine.id
+          const connected = status.state === 'connected'
+          const overlayOpen = props.overlayMachineIds.includes(machine.id)
+          const externalUrl = props.externalUrls[machine.id]
+          const metaParts = [`${machine.user}@${machine.host}:${machine.port}`]
+          if (status.localPort !== undefined && status.remotePort !== undefined) {
+            metaParts.push(t('machine.localToRemote', { local: status.localPort, remote: status.remotePort }))
+          }
+          if (status.runtimeVersion !== undefined) metaParts.push(`DSH ${status.runtimeVersion}`)
+          if (machine.source === 'ssh-config' && machine.identityFile !== undefined) {
+            metaParts.push(t('machine.identityFile', { file: machine.identityFile }))
+          }
+          metaParts.push(
+            t('machine.npmNetwork', {
+              mode: machine.installNetwork === 'tunnel' ? t('network.tunnelShort') : t('network.directShort'),
+            }),
+          )
+          if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
+          return (
+            <div className="drw-card" key={machine.id}>
+              <div className="drw-card-head">
+                <div style={{ minWidth: 0 }}>
+                  <div className="drw-card-title">
+                    <span className="drw-dot" data-state={status.state} />
+                    <span>{machine.name}</span>
+                    <span className="drw-badge" data-tone={stateTone(status.state)}>
+                      {t(STATE_KEY[status.state])}
+                    </span>
+                    <span className="drw-badge">{machine.source === 'ssh-config' ? '~/.ssh/config' : t('machine.manual')}</span>
+                    {overlayOpen && <span className="drw-badge" data-tone="accent">{t('machine.tabOpen')}</span>}
+                  </div>
+                  <div className="drw-card-meta">{metaParts.join(' · ')}</div>
+                  {status.state === 'failed' && status.message !== undefined && (
+                    <div className="drw-errorbox" style={{ marginTop: 8, marginBottom: 0, wordBreak: 'break-word' }}>
+                      {status.message}
+                    </div>
+                  )}
+                </div>
+                <div className="drw-card-actions">
+                  {connected ? (
+                    <>
+                      <button className="drw-btn drw-btn-primary" onClick={() => props.onOpen(machine)} disabled={busy}>
+                        {t('machine.openRemote')}
+                      </button>
+                      <button className="drw-btn" onClick={() => props.onDisconnect(machine.id)} disabled={busy}>
+                        {t('common.disconnect')}
+                      </button>
+                      <button className="drw-btn drw-btn-danger" onClick={() => props.onStopRuntime(machine.id)} disabled={busy}>
+                        {t('common.stopRuntime')}
+                      </button>
+                    </>
+                  ) : (
+                    <button className="drw-btn drw-btn-primary" onClick={() => props.onConnect(machine.id)} disabled={busy}>
+                      {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
+                    </button>
+                  )}
+                  <button className="drw-btn drw-btn-sm" onClick={() => setNetworkDialogId(machine.id)} disabled={busy}>
+                    {t('machine.npmNetworkButton')}
+                  </button>
+                  {machine.source === 'manual' && !connected && (
+                    <button
+                      className="drw-btn drw-btn-danger drw-btn-sm"
+                      onClick={() => {
+                        void props.onRemoveMachine(machine.id).catch((error: unknown) =>
+                          props.onToast(error instanceof Error ? error.message : String(error)),
+                        )
+                      }}
+                      disabled={busy}
+                    >
+                      {t('common.remove')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ marginTop: 12 }}>
+                {renderWorkspaces(machine, connected)}
+                {externalUrl !== undefined && (
+                  <div style={{ marginTop: 8 }}>
+                    <a href={externalUrl} target="_blank" rel="noreferrer" className="drw-hint" style={{ color: 'var(--drw-accent)' }}>
+                      {t('machine.externalOpenHint')}
+                    </a>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+    {networkMachine !== undefined && (
+      <NetworkDialog
+        key={networkMachine.id}
+        machine={networkMachine}
+        onClose={() => setNetworkDialogId(undefined)}
+        onSave={props.onSaveMachineNetwork}
+      />
+    )}
+    </>
+  )
+}

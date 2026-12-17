@@ -1,0 +1,230 @@
+export type ConflictPolicy = 'keepRemote' | 'overwriteRemote'
+export type CredentialMode = 'remote-native' | 'local-env' | 'local-proxy'
+export type WindowMode = 'auto' | 'overlay' | 'external-browser'
+
+export type InstallNetwork = 'tunnel' | 'direct'
+
+export interface Settings {
+  credentialMode: CredentialMode
+  defaultSyncConfig: boolean
+  defaultSyncData: boolean
+  defaultConflictPolicy: ConflictPolicy
+  windowMode: WindowMode
+  remoteRoot: string
+  profileName: string
+  installStrategy: 'auto' | 'existing'
+  dshVersionOverride: string
+}
+
+/** Per-machine install network options (runtime install + plugin install). */
+export interface MachineNetworkConfig {
+  installNetwork: InstallNetwork
+  /** Optional npm registry mirror; empty means the default registry. */
+  npmRegistry?: string
+}
+
+export interface ManualMachine {
+  id: string
+  name: string
+  host: string
+  port: number
+  user: string
+  identityFile?: string
+  localPort?: number
+  createdAt: number
+}
+
+export interface MachineInfo {
+  id: string
+  name: string
+  host: string
+  port: number
+  user: string
+  identityFile?: string
+  source: 'ssh-config' | 'manual'
+  localPort?: number
+  installNetwork: InstallNetwork
+  npmRegistry?: string
+}
+
+export interface RemoteWorkspaceInfo {
+  id: string
+  title: string
+  path: string
+  sessionCount: number
+  updatedAt?: string
+}
+
+export type MachineState =
+  | 'disconnected'
+  | 'checking'
+  | 'provisioning'
+  | 'starting'
+  | 'tunnelling'
+  | 'connected'
+  | 'failed'
+
+export interface MachineStatus {
+  machineId: string
+  state: MachineState
+  message?: string
+  localPort?: number
+  remotePort?: number
+  runtimeVersion?: string
+  updatedAt: number
+}
+
+export interface LocalBundleInfo {
+  name: string
+  title: string
+  description: string
+  version: string
+  enabled: boolean
+  installed: boolean
+  availability: string
+  official: boolean
+  removable: boolean
+  source?: string
+  error?: string
+  hasLocalDir: boolean
+  isSelf: boolean
+}
+
+export interface RemoteBundleInfo {
+  name: string
+  version?: string
+  enabled: boolean
+  installed: boolean
+  description?: string
+  error?: string
+  official?: boolean
+  removable?: boolean
+}
+
+export type PluginRowStatus =
+  | 'not-installed'
+  | 'installed'
+  | 'version-mismatch'
+  | 'disabled'
+  | 'remote-only'
+  | 'core'
+  | 'self'
+  | 'error'
+
+export interface PluginRow {
+  name: string
+  title: string
+  description: string
+  local?: LocalBundleInfo
+  remote?: RemoteBundleInfo
+  status: PluginRowStatus
+}
+
+export interface ConfigEntryPreview {
+  key: string
+  yaml: string
+}
+
+export interface DataFilePreview {
+  path: string
+  size: number
+  sqlite: boolean
+  skipped?: string
+}
+
+export interface PlanItem {
+  name: string
+  action: 'install' | 'sync' | 'uninstall' | 'none'
+  localVersion?: string
+  remoteVersion?: string
+  notes: string[]
+  configEntries: ConfigEntryPreview[]
+  dataFiles: DataFilePreview[]
+  dataTotalBytes: number
+  canInstall: boolean
+}
+
+export interface PlanSelection {
+  name: string
+  action: 'install' | 'sync' | 'uninstall'
+  syncConfig: boolean
+  syncData: boolean
+}
+
+export interface PlanRequest {
+  plugins: PlanSelection[]
+  conflictPolicy: ConflictPolicy
+}
+
+export interface PlanResult {
+  machineId: string
+  conflictPolicy: ConflictPolicy
+  items: PlanItem[]
+  warnings: string[]
+}
+
+export interface ApplyRequest {
+  plugins: PlanSelection[]
+  conflictPolicy: ConflictPolicy
+}
+
+export interface OpStep {
+  id: string
+  label: string
+  state: 'pending' | 'running' | 'done' | 'error' | 'skipped'
+  detail?: string
+}
+
+export interface OperationSnapshot {
+  opId: string
+  kind: 'connect' | 'apply' | 'restart' | 'stop' | 'disconnect'
+  machineId?: string
+  title: string
+  state: 'running' | 'done' | 'error'
+  steps: OpStep[]
+  logs: string[]
+  error?: string
+  /** Stable error code for conditions the client must recognize (e.g. BUILD_APPROVAL_REQUIRED). */
+  errorCode?: string
+  startedAt: number
+  finishedAt?: number
+  result?: Record<string, unknown>
+}
+
+export interface ApiErrorBody {
+  code: string
+  message: string
+  detail?: unknown
+}
+
+export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiErrorBody }
+
+export interface MachineStateView {
+  machines: (MachineInfo & { status: MachineStatus })[]
+  settings: Settings
+  localBundles: LocalBundleInfo[]
+  localBundlesError?: string
+  dshVersion: string
+}
+
+export interface RemotePluginsView {
+  machineId: string
+  local: LocalBundleInfo[]
+  remote: RemoteBundleInfo[]
+  rows: PluginRow[]
+  remoteConnected: boolean
+}
+
+export interface OpenWindowResult {
+  machineId: string
+  url: string
+  localPort: number
+}
+
+export const ROUTE_PREFIX = '/api/dsh-remote-workspace'
+export const LOCALE_HEADER = 'x-drw-locale'
+export const PLUGIN_NAME = 'dsh-remote-workspace'
+export const PANEL_ID = 'dsh-remote-workspace'
+export const REMOTE_DSH_VERSION = '0.3.0-rc.3'
+export const REMOTE_NODE_VERSION = '24.22.3'
+export const REMOTE_PNPM_VERSION = '11.28.5'

@@ -1,0 +1,1044 @@
+import { basename, join } from 'node:path'
+import { posix } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+import type {
+  ApplyRequest,
+  ConflictPolicy,
+  InstallNetwork,
+  LocalBundleInfo,
+  MachineInfo,
+  MachineState,
+  MachineStateView,
+  MachineStatus,
+  ManualMachine,
+  OpenWindowResult,
+  OperationSnapshot,
+  PlanItem,
+  PlanRequest,
+  PlanResult,
+  PluginRow,
+  RemoteBundleInfo,
+  RemotePluginsView,
+  Settings,
+  RemoteWorkspaceInfo,
+} from '../shared/types.js'
+import { ServiceError } from './errors.js'
+import type { HostLocale, Translator } from './i18n.js'
+import { OperationManager, type OperationHandle } from './operations.js'
+import type { HostPaths } from './paths.js'
+import { resolveHostPaths } from './paths.js'
+import { listLocalBundles } from './plugins/local.js'
+import { buildPluginRows, normalizeRemoteBundles } from './plugins/remote.js'
+import { RemoteApi, RemoteApiError } from './remote-api/client.js'
+import {
+  ensureProfile,
+  ensureRuntime,
+  isPidAlive,
+  probeRemote,
+  readRunInfo,
+  resolveRemotePaths,
+  startRuntime,
+  stopRuntime,
+  type RemotePaths,
+  type RemoteRuntime,
+  type RunInfo,
+} from './runtime/manager.js'
+import { readSshConfigHosts } from './ssh/ssh-config.js'
+import { SshTransport } from './ssh/transport.js'
+import { createLocalStore, normalizeSettings, type LocalStore } from './store.js'
+import { collectDataPlan, packageDataRoots, syncDataToRemote } from './sync/data.js'
+import { readLocalPatchEntries, syncConfigToRemote } from './sync/config.js'
+import { allocateLocalPort, Tunnel } from './tunnel/forward.js'
+import { RemoteProxyTunnel } from './tunnel/proxy-tunnel.js'
+import { errorMessage, randomId, shq } from './util.js'
+
+interface MachineSession {
+  status: MachineStatus
+  transport?: SshTransport
+  proxyTunnel?: RemoteProxyTunnel
+  installConfig?: { installNetwork: InstallNetwork; npmRegistry: string }
+  tunnel?: Tunnel
+  runtime?: RemoteRuntime
+  paths?: RemotePaths
+  run?: RunInfo
+  api?: RemoteApi
+  remoteHome?: string
+}
+
+export interface ApplyExtras {
+  autoApproveBuilds?: boolean
+}
+
+const LOCAL_ENV_KEYS = [
+  'DEEPSEEK_API_KEY',
+  'DEEPSEEK_BASE_URL',
+  'OPENAI_API_KEY',
+  'OPENAI_BASE_URL',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_BASE_URL',
+]
+
+function now(): number {
+  return Date.now()
+}
+
+export class RemoteWorkspaceService {
+  readonly paths: HostPaths
+  private readonly store: LocalStore
+  private readonly ops = new OperationManager()
+  private readonly sessions = new Map<string, MachineSession>()
+  private readonly ctx: any
+
+  constructor(ctx: any) {
+    this.ctx = ctx
+    this.paths = resolveHostPaths(ctx)
+    this.store = createLocalStore(this.paths.dataDir)
+  }
+
+  // ── settings ────────────────────────────────────────────────────────────
+
+  getSettings(): Settings {
+    return this.store.settings.load()
+  }
+
+  updateSettings(partial: Partial<Settings>): Settings {
+    const current = this.store.settings.load()
+    const next = normalizeSettings({ ...current, ...partial })
+    this.store.settings.save(next)
+    return next
+  }
+
+  // ── machines & workspaces ──────────────────────────────────────────────
+
+  listMachines(): MachineInfo[] {
+    const ports = this.store.ports.load()
+    const configs = this.store.machineConfig.load()
+    const netOf = (id: string): { installNetwork: InstallNetwork; npmRegistry?: string } => {
+      const record = configs[id]
+      return {
+        installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
+        ...(typeof record?.npmRegistry === 'string' && record.npmRegistry !== '' ? { npmRegistry: record.npmRegistry } : {}),
+      }
+    }
+    const result: MachineInfo[] = []
+    for (const host of readSshConfigHosts()) {
+      const id = `ssh:${host.alias}`
+      result.push({
+        id,
+        name: host.alias,
+        host: host.host,
+        port: host.port,
+        user: host.user,
+        ...(host.identityFile === undefined ? {} : { identityFile: host.identityFile }),
+        source: 'ssh-config',
+        ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
+        ...netOf(id),
+      })
+    }
+    for (const machine of this.store.machines.load()) {
+      result.push({
+        id: machine.id,
+        name: machine.name,
+        host: machine.host,
+        port: machine.port,
+        user: machine.user,
+        ...(machine.identityFile === undefined ? {} : { identityFile: machine.identityFile }),
+        source: 'manual',
+        ...(machine.localPort === undefined ? {} : { localPort: machine.localPort }),
+        ...netOf(machine.id),
+      })
+    }
+    return result
+  }
+
+  resolveMachine(machineId: string, t: Translator): MachineInfo {
+    const machine = this.listMachines().find((item) => item.id === machineId)
+    if (machine === undefined) throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: machineId }))
+    return machine
+  }
+
+  addManualMachine(
+    input: { name?: string; host?: string; port?: number; user?: string; identityFile?: string },
+    t: Translator,
+  ): MachineInfo {
+    const host = (input.host ?? '').trim()
+    if (host === '' || /\s/.test(host)) throw new ServiceError('INVALID_MACHINE', t('error.invalidHost'))
+    const port = Number(input.port ?? 22)
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new ServiceError('INVALID_MACHINE', t('error.invalidPort'))
+    const user = (input.user ?? '').trim()
+    if (user === '' || /\s/.test(user)) throw new ServiceError('INVALID_MACHINE', t('error.invalidUser'))
+    const name = (input.name ?? '').trim() || `${user}@${host}`
+    const identityFile = (input.identityFile ?? '').trim()
+    const machine: ManualMachine = {
+      id: randomId('m'),
+      name,
+      host,
+      port,
+      user,
+      ...(identityFile === '' ? {} : { identityFile }),
+      createdAt: now(),
+    }
+    const machines = this.store.machines.load()
+    machines.push(machine)
+    this.store.machines.save(machines)
+    return this.resolveMachine(machine.id, t)
+  }
+
+  removeManualMachine(machineId: string, t: Translator): void {
+    const machine = this.resolveMachine(machineId, t)
+    if (machine.source !== 'manual') throw new ServiceError('NOT_REMOVABLE', t('error.notRemovable'))
+    this.disconnect(machineId)
+    this.store.machines.save(this.store.machines.load().filter((item) => item.id !== machineId))
+  }
+
+  getMachineStatus(machineId: string): MachineStatus {
+    return this.sessions.get(machineId)?.status ?? { machineId, state: 'disconnected', updatedAt: now() }
+  }
+
+  private setStatus(session: MachineSession, state: MachineState, message?: string, extra?: Partial<MachineStatus>): void {
+    session.status = {
+      machineId: session.status.machineId,
+      state,
+      ...(message === undefined ? {} : { message }),
+      ...(extra?.localPort === undefined ? {} : { localPort: extra.localPort }),
+      ...(extra?.remotePort === undefined ? {} : { remotePort: extra.remotePort }),
+      ...(extra?.runtimeVersion === undefined ? {} : { runtimeVersion: extra.runtimeVersion }),
+      updatedAt: now(),
+    }
+  }
+
+  // ── state view ──────────────────────────────────────────────────────────
+
+  async getStateView(locale: HostLocale = 'zh'): Promise<MachineStateView> {
+    const settings = this.getSettings()
+    let localBundles: LocalBundleInfo[] = []
+    let localBundlesError: string | undefined
+    try {
+      localBundles = await listLocalBundles(this.ctx, this.paths, locale)
+    } catch (error) {
+      localBundlesError = errorMessage(error)
+    }
+    const machines = this.listMachines().map((machine) => ({
+      ...machine,
+      status: this.getMachineStatus(machine.id),
+    }))
+    return {
+      machines,
+      settings,
+      localBundles,
+      ...(localBundlesError === undefined ? {} : { localBundlesError }),
+      dshVersion: this.paths.dshVersion,
+    }
+  }
+
+  /** Workspaces already present in the remote DSH runtime (read from its workspace storage). */
+  async getRemoteWorkspaces(machineId: string, t: Translator): Promise<RemoteWorkspaceInfo[]> {
+    const session = this.requireSession(machineId, t)
+    const sftp = await session.transport!.sftp()
+    let raw: string
+    try {
+      raw = (await sftp.readFile(posix.join(session.paths!.homeDir, 'storages', 'workspace.json'))).toString('utf8')
+    } catch {
+      return []
+    }
+    try {
+      const parsed = JSON.parse(raw) as {
+        global?: { workspaceIds?: unknown }
+        tables?: { workspaces?: Record<string, unknown> }
+      }
+      const table = (parsed.tables?.workspaces ?? {}) as Record<
+        string,
+        { path?: unknown; title?: unknown; sessionIds?: unknown; updatedAt?: unknown }
+      >
+      const ordered = Array.isArray(parsed.global?.workspaceIds)
+        ? parsed.global.workspaceIds.filter((id): id is string => typeof id === 'string')
+        : []
+      for (const id of Object.keys(table)) if (!ordered.includes(id)) ordered.push(id)
+      const list: RemoteWorkspaceInfo[] = []
+      for (const id of ordered) {
+        const record = table[id]
+        if (record === null || typeof record !== 'object') continue
+        const path = typeof record.path === 'string' ? record.path : ''
+        const title =
+          typeof record.title === 'string' && record.title !== ''
+            ? record.title
+            : (path.split('/').filter((part) => part !== '').pop() ?? id)
+        list.push({
+          id,
+          title,
+          path,
+          sessionCount: Array.isArray(record.sessionIds) ? record.sessionIds.length : 0,
+          ...(typeof record.updatedAt === 'string' ? { updatedAt: record.updatedAt } : {}),
+        })
+      }
+      return list
+    } catch {
+      return []
+    }
+  }
+
+  // ── operations ──────────────────────────────────────────────────────────
+
+  getOperation(opId: string, t: Translator): OperationSnapshot {
+    const op = this.ops.get(opId)
+    if (op === undefined) throw new ServiceError('UNKNOWN_OPERATION', t('error.unknownOperation', { id: opId }))
+    return op
+  }
+
+  // ── connection lifecycle ───────────────────────────────────────────────
+
+  private credentialEnv(settings: Settings): Record<string, string> {
+    if (settings.credentialMode !== 'local-env') return {}
+    const env: Record<string, string> = {}
+    for (const key of LOCAL_ENV_KEYS) {
+      const value = process.env[key]
+      if (typeof value === 'string' && value !== '') env[key] = value
+    }
+    return env
+  }
+
+  private getPreferredProxyPort(machineId: string): number {
+    return this.store.proxyPorts.load()[machineId] ?? 0
+  }
+
+  private savePreferredProxyPort(machineId: string, port: number): void {
+    const ports = this.store.proxyPorts.load()
+    if (ports[machineId] === port) return
+    ports[machineId] = port
+    this.store.proxyPorts.save(ports)
+  }
+
+  private proxyEnv(proxyPort: number): Record<string, string> {
+    const proxyUrl = `http://127.0.0.1:${proxyPort}`
+    const noProxy = '127.0.0.1,localhost,::1'
+    return {
+      HTTP_PROXY: proxyUrl,
+      HTTPS_PROXY: proxyUrl,
+      http_proxy: proxyUrl,
+      https_proxy: proxyUrl,
+      ALL_PROXY: proxyUrl,
+      all_proxy: proxyUrl,
+      NO_PROXY: noProxy,
+      no_proxy: noProxy,
+    }
+  }
+
+  private networkLabel(network: InstallNetwork, t: Translator): string {
+    return network === 'direct' ? t('network.direct') : t('network.tunnel')
+  }
+
+  private machineConfigFor(machineId: string): { installNetwork: InstallNetwork; npmRegistry: string } {
+    const record = this.store.machineConfig.load()[machineId]
+    return {
+      installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
+      npmRegistry: typeof record?.npmRegistry === 'string' ? record.npmRegistry : '',
+    }
+  }
+
+  /** Per-machine install network + npm registry mirror configuration. */
+  setMachineConfig(machineId: string, input: { installNetwork?: unknown; npmRegistry?: unknown }, t: Translator): MachineInfo {
+    this.resolveMachine(machineId, t)
+    const current = this.machineConfigFor(machineId)
+    let installNetwork: InstallNetwork = current.installNetwork
+    if (input.installNetwork !== undefined) {
+      if (input.installNetwork !== 'tunnel' && input.installNetwork !== 'direct') {
+        throw new ServiceError('INVALID_NETWORK', t('error.invalidNetwork'))
+      }
+      installNetwork = input.installNetwork
+    }
+    let npmRegistry = current.npmRegistry
+    if (input.npmRegistry !== undefined) {
+      if (typeof input.npmRegistry !== 'string') throw new ServiceError('INVALID_REGISTRY', t('error.registryNotString'))
+      const raw = input.npmRegistry.trim()
+      if (raw === '') npmRegistry = ''
+      else {
+        let parsed: URL
+        try {
+          parsed = new URL(raw)
+        } catch {
+          throw new ServiceError('INVALID_REGISTRY', t('error.registryInvalidUrl'))
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new ServiceError('INVALID_REGISTRY', t('error.registryProtocol'))
+        }
+        npmRegistry = raw
+      }
+    }
+    const configs = this.store.machineConfig.load()
+    configs[machineId] = { installNetwork, ...(npmRegistry === '' ? {} : { npmRegistry }) }
+    this.store.machineConfig.save(configs)
+    return this.resolveMachine(machineId, t)
+  }
+
+  private installEnv(
+    settings: Settings,
+    cfg: { installNetwork: InstallNetwork; npmRegistry: string },
+    proxyPort: number | undefined,
+  ): Record<string, string> {
+    return {
+      ...this.credentialEnv(settings),
+      ...(proxyPort === undefined ? {} : this.proxyEnv(proxyPort)),
+      ...(cfg.npmRegistry === '' ? {} : { npm_config_registry: cfg.npmRegistry }),
+    }
+  }
+
+  /**
+   * npm spec used for remote installation. Registry plugins are pinned to the local version;
+   * git/tarball specs pass through; local link/file dev plugins are not installable via npm.
+   */
+  private installSpecFor(bundle: LocalBundleInfo, t: Translator): { spec?: string; reason?: string } {
+    const source = (bundle.source ?? '').trim()
+    if (source !== '' && /^(link:|file:|portal:|\/|\.{1,2}\/|~\/|[A-Za-z]:\\)/i.test(source)) {
+      return { reason: t('install.reason.localLink') }
+    }
+    if (source !== '' && (/^(git\+|git:|github:|gitlab:|bitbucket:|https?:)/i.test(source) || source.endsWith('.tgz'))) {
+      return { spec: source }
+    }
+    if (bundle.version !== '') return { spec: `${bundle.name}@${bundle.version}` }
+    if (source !== '') return { spec: source }
+    return { reason: t('install.reason.missingVersion') }
+  }
+
+  private async getLocalPort(machineId: string, t: Translator): Promise<number> {
+    const ports = this.store.ports.load()
+    const existing = ports[machineId]
+    if (typeof existing === 'number' && existing > 0) return existing
+    const port = await allocateLocalPort(t)
+    ports[machineId] = port
+    this.store.ports.save(ports)
+    return port
+  }
+
+  private async releaseLocalPort(machineId: string): Promise<void> {
+    const ports = this.store.ports.load()
+    if (ports[machineId] === undefined) return
+    delete ports[machineId]
+    this.store.ports.save(ports)
+  }
+
+  private async connectTransport(machine: MachineInfo, t: Translator): Promise<SshTransport> {
+    const knownHosts = this.store.knownHosts.load()
+    return SshTransport.connect(
+      {
+        host: machine.host,
+        port: machine.port,
+        user: machine.user,
+        ...(machine.identityFile === undefined ? {} : { identityFile: machine.identityFile }),
+      },
+      {
+        knownHosts,
+        t,
+        onNewHostKey: (fingerprint) => {
+          const next = this.store.knownHosts.load()
+          next[`${machine.host}:${machine.port}`] = fingerprint
+          this.store.knownHosts.save(next)
+        },
+      },
+    )
+  }
+
+  private async ensureConnected(machineId: string, op: OperationHandle | undefined, t: Translator): Promise<MachineSession> {
+    const machine = this.resolveMachine(machineId, t)
+    const existing = this.sessions.get(machineId)
+    if (
+      existing !== undefined &&
+      existing.status.state === 'connected' &&
+      existing.transport !== undefined &&
+      !existing.transport.isClosed &&
+      existing.tunnel !== undefined &&
+      existing.api !== undefined &&
+      existing.run !== undefined
+    ) {
+      op?.log(t('connect.log.reuse'))
+      return existing
+    }
+
+    const session: MachineSession = {
+      status: { machineId, state: 'checking', updatedAt: now() },
+    }
+    this.sessions.set(machineId, session)
+
+    const stepSsh = op?.addStep(t('connect.step.ssh'))
+    const stepNetwork = op?.addStep(t('connect.step.network'))
+    const stepProvision = op?.addStep(t('connect.step.provision'))
+    const stepStart = op?.addStep(t('connect.step.start'))
+    const stepTunnel = op?.addStep(t('connect.step.tunnel'))
+    let tunnel: Tunnel | undefined
+    let transport: SshTransport | undefined
+    try {
+      op?.step(stepSsh ?? '', 'running')
+      transport = await this.connectTransport(machine, t)
+      session.transport = transport
+      op?.step(stepSsh ?? '', 'done', `${machine.user}@${machine.host}:${machine.port}`)
+      op?.log(t('connect.log.sshConnected', { target: `${machine.user}@${machine.host}:${machine.port}` }))
+
+      // Install network path applies to both runtime provisioning (Node download + DSH npm install)
+      // and remote plugin installation (pnpm through the remote DSH process environment).
+      const settings = this.getSettings()
+      const machineCfg = this.machineConfigFor(machineId)
+      session.installConfig = machineCfg
+      let expectedProxyPort: number | undefined
+      op?.step(stepNetwork ?? '', 'running')
+      if (machineCfg.installNetwork === 'tunnel') {
+        const proxyTunnel = new RemoteProxyTunnel(transport, this.getPreferredProxyPort(machineId), t)
+        expectedProxyPort = await proxyTunnel.start()
+        this.savePreferredProxyPort(machineId, expectedProxyPort)
+        session.proxyTunnel = proxyTunnel
+        op?.log(t('connect.log.networkTunnel', { port: expectedProxyPort }))
+        op?.step(stepNetwork ?? '', 'done', t('connect.detail.networkTunnel', { port: expectedProxyPort }))
+      } else {
+        op?.log(t('connect.log.networkDirect'))
+        op?.step(stepNetwork ?? '', 'done', t('network.direct'))
+      }
+      if (machineCfg.npmRegistry !== '') op?.log(t('connect.log.npmRegistry', { registry: machineCfg.npmRegistry }))
+
+      op?.step(stepProvision ?? '', 'running')
+      this.setStatus(session, 'provisioning')
+      const homeResult = await transport.exec('echo "$HOME"', { timeoutMs: 15000 })
+      const remoteHome = homeResult.stdout.trim()
+      if (!remoteHome.startsWith('/')) throw new Error(t('error.remoteHome', { output: remoteHome.slice(0, 120) }))
+      session.remoteHome = remoteHome
+      const dshVersion = settings.dshVersionOverride || this.paths.dshVersion
+      const rpaths = resolveRemotePaths(remoteHome, settings, dshVersion)
+      const probe = await probeRemote(transport, t)
+      op?.log(
+        probe.systemNode === undefined
+          ? t('connect.log.envNoNode', { os: probe.os, arch: probe.arch })
+          : t('connect.log.envWithNode', { os: probe.os, arch: probe.arch, version: probe.systemNode.version }),
+      )
+      const runtime = await ensureRuntime(transport, rpaths, probe, {
+        pnpmVersion: this.paths.pnpmVersion,
+        t,
+        ...(expectedProxyPort === undefined ? {} : { proxyUrl: `http://127.0.0.1:${expectedProxyPort}` }),
+        ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
+        log: (line) => op?.log(line),
+      })
+      await ensureProfile(transport, rpaths, runtime, (line) => op?.log(line), t)
+      if (session.proxyTunnel !== undefined) {
+        op?.log(t('connect.log.proxyHitsProvision', { count: session.proxyTunnel.hits }))
+      }
+      session.runtime = runtime
+      session.paths = rpaths
+      op?.step(
+        stepProvision ?? '',
+        'done',
+        t('connect.detail.provision', {
+          version: dshVersion,
+          node: runtime.nodeSource === 'system' ? t('connect.nodeSource.system') : t('connect.nodeSource.managed'),
+        }),
+      )
+
+      op?.step(stepStart ?? '', 'running')
+      this.setStatus(session, 'starting')
+      const localPort = await this.getLocalPort(machineId, t)
+      let run = await readRunInfo(transport, rpaths)
+      let reused = false
+      if (run !== undefined) {
+        const alive = await isPidAlive(transport, run.pid)
+        const sameProxy = (run.proxyPort ?? undefined) === expectedProxyPort
+        const sameRegistry = (run.npmRegistry ?? '') === machineCfg.npmRegistry
+        const sameNetwork = sameProxy && sameRegistry
+        if (alive && run.version === runtime.version && run.localPort === localPort && sameNetwork) {
+          reused = true
+          op?.log(t('connect.log.reuseInstance', { pid: run.pid, port: run.remotePort }))
+        } else if (alive) {
+          op?.log(
+            t('connect.log.configMismatch', {
+              reason: !sameNetwork ? t('connect.reason.networkChanged') : t('connect.reason.runtimeChanged'),
+            }),
+          )
+          await stopRuntime(transport, rpaths)
+          run = undefined
+        } else {
+          run = undefined
+          await transport.exec(`rm -f ${shq(rpaths.runFile)}`, { timeoutMs: 15000 }).catch(() => undefined)
+        }
+      }
+      if (!reused || run === undefined) {
+        run = await startRuntime(transport, rpaths, runtime, localPort, {
+          extraEnv: this.installEnv(settings, machineCfg, expectedProxyPort),
+          t,
+          ...(expectedProxyPort === undefined ? {} : { proxyPort: expectedProxyPort }),
+          ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
+          log: (line) => op?.log(line),
+        })
+      }
+      session.run = run
+      op?.step(stepStart ?? '', 'done', t('connect.detail.started', { pid: run.pid, port: run.remotePort }))
+
+      op?.step(stepTunnel ?? '', 'running')
+      this.setStatus(session, 'tunnelling', undefined, {
+        localPort,
+        remotePort: run.remotePort,
+        runtimeVersion: runtime.version,
+      })
+      tunnel = new Tunnel(localPort, transport, run.remotePort, t)
+      try {
+        await tunnel.start()
+      } catch (error) {
+        if (error instanceof ServiceError && error.code === 'PORT_IN_USE') {
+          // The runtime was started trusting this port; stop it and let the next attempt pick a new port.
+          await stopRuntime(transport, rpaths).catch(() => undefined)
+          await this.releaseLocalPort(machineId)
+          throw new Error(t('error.portInUseReleased', { port: localPort }))
+        }
+        throw error
+      }
+      session.tunnel = tunnel
+      const api = await RemoteApi.connect(localPort, run.token, t)
+      session.api = api
+      this.setStatus(session, 'connected', undefined, {
+        localPort,
+        remotePort: run.remotePort,
+        runtimeVersion: runtime.version,
+      })
+      op?.step(stepTunnel ?? '', 'done', t('connect.detail.tunnel', { local: localPort, remote: run.remotePort }))
+      op?.log(t('connect.log.connected'))
+      return session
+    } catch (error) {
+      if (tunnel !== undefined) await tunnel.close().catch(() => undefined)
+      if (session.proxyTunnel !== undefined) await session.proxyTunnel.close().catch(() => undefined)
+      session.proxyTunnel = undefined
+      if (transport !== undefined && !transport.isClosed) transport.end()
+      session.transport = undefined
+      session.tunnel = undefined
+      session.api = undefined
+      this.setStatus(session, 'failed', errorMessage(error))
+      for (const stepId of [stepSsh, stepNetwork, stepProvision, stepStart, stepTunnel]) {
+        if (stepId === undefined) continue
+        const st = op?.snapshot.steps.find((s) => s.id === stepId)
+        if (st?.state === 'running') op?.step(stepId, 'error')
+      }
+      throw error
+    }
+  }
+
+  connect(machineId: string, t: Translator): string {
+    const machine = this.resolveMachine(machineId, t)
+    return this.ops.start(
+      'connect',
+      t('op.connect', { name: machine.name }),
+      machineId,
+      async (handle) => {
+        await this.ensureConnected(machineId, handle, t)
+        return { machineId }
+      },
+      t,
+    )
+  }
+
+  disconnect(machineId: string): void {
+    const session = this.sessions.get(machineId)
+    if (session === undefined) return
+    if (session.tunnel !== undefined) void session.tunnel.close()
+    if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
+    if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
+    this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
+  }
+
+  stopRuntime(machineId: string, t: Translator): string {
+    const machine = this.resolveMachine(machineId, t)
+    return this.ops.start(
+      'stop',
+      t('op.stop', { name: machine.name }),
+      machineId,
+      async (handle) => {
+        let session = this.sessions.get(machineId)
+        let transport = session?.transport
+        let tempTransport = false
+        if (transport === undefined || transport.isClosed) {
+          transport = await this.connectTransport(machine, t)
+          tempTransport = true
+        }
+        try {
+          let paths = session?.paths
+          if (paths === undefined) {
+            const home = (await transport.exec('echo "$HOME"', { timeoutMs: 15000 })).stdout.trim()
+            const settings = this.getSettings()
+            paths = resolveRemotePaths(home, settings, settings.dshVersionOverride || this.paths.dshVersion)
+          }
+          const stopped = await stopRuntime(transport, paths)
+          handle.log(stopped ? t('stop.log.stopped') : t('stop.log.none'))
+          if (session?.tunnel !== undefined) await session.tunnel.close()
+          if (session?.proxyTunnel !== undefined) await session.proxyTunnel.close().catch(() => undefined)
+          this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
+          return { stopped }
+        } finally {
+          if (tempTransport) transport.end()
+        }
+      },
+      t,
+    )
+  }
+
+  async openWindow(machineId: string, t: Translator): Promise<OpenWindowResult> {
+    const session = this.sessions.get(machineId)
+    if (
+      session === undefined ||
+      session.status.state !== 'connected' ||
+      session.tunnel === undefined ||
+      session.run === undefined
+    ) {
+      throw new ServiceError('NOT_CONNECTED', t('error.notConnected'))
+    }
+    return {
+      machineId,
+      url: `${session.tunnel.origin}/?token=${encodeURIComponent(session.run.token)}`,
+      localPort: session.tunnel.localPort,
+    }
+  }
+
+  // ── remote plugin management ───────────────────────────────────────────
+
+  private requireSession(
+    machineId: string,
+    t: Translator,
+  ): MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime } {
+    const session = this.sessions.get(machineId)
+    if (
+      session === undefined ||
+      session.status.state !== 'connected' ||
+      session.api === undefined ||
+      session.tunnel === undefined ||
+      session.run === undefined ||
+      session.paths === undefined ||
+      session.runtime === undefined ||
+      session.transport === undefined ||
+      session.transport.isClosed
+    ) {
+      throw new ServiceError('NOT_CONNECTED', t('error.notConnected'))
+    }
+    return session as MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime }
+  }
+
+  async getRemotePluginsView(machineId: string, t: Translator): Promise<RemotePluginsView> {
+    const session = this.requireSession(machineId, t)
+    const local = await listLocalBundles(this.ctx, this.paths, t.locale)
+    let remote: RemoteBundleInfo[] = []
+    try {
+      remote = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
+    } catch (error) {
+      if (error instanceof RemoteApiError) throw new ServiceError(error.code, error.message)
+      throw error
+    }
+    const rows: PluginRow[] = buildPluginRows(local, remote)
+    return { machineId, local, remote, rows, remoteConnected: true }
+  }
+
+  async plan(machineId: string, request: PlanRequest, t: Translator): Promise<PlanResult> {
+    const session = this.requireSession(machineId, t)
+    const local = await listLocalBundles(this.ctx, this.paths, t.locale)
+    const remote = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
+    const localByName = new Map(local.map((item) => [item.name, item]))
+    const remoteByName = new Map(remote.map((item) => [item.name, item]))
+    const patchPath = join(this.paths.profileDir, 'cordis.patch.yml')
+    const items: PlanItem[] = []
+    const warnings: string[] = []
+    for (const selection of request.plugins) {
+      const localBundle = localByName.get(selection.name)
+      const remoteBundle = remoteByName.get(selection.name)
+      const notes: string[] = []
+      const configEntries = selection.action === 'uninstall' ? [] : readLocalPatchEntries(patchPath, selection.name)
+      const dataFiles = selection.action === 'uninstall' ? [] : collectDataPlan(this.paths, selection.name, t)
+      const dataTotalBytes = dataFiles
+        .filter((file) => file.skipped === undefined)
+        .reduce((sum, file) => sum + file.size, 0)
+      const sqliteCount = dataFiles.filter((file) => file.sqlite && file.skipped === undefined).length
+      let canInstall = true
+      if (selection.action === 'install' || selection.action === 'sync') {
+        if (localBundle === undefined) {
+          notes.push(t('plan.note.localMissing'))
+          canInstall = false
+        } else if (selection.action === 'install') {
+          if (localBundle.isSelf) {
+            notes.push(t('plan.note.selfPlugin'))
+            canInstall = false
+          }
+          const resolved = this.installSpecFor(localBundle, t)
+          if (resolved.spec === undefined) {
+            notes.push(resolved.reason ?? t('plan.note.noSpec'))
+            canInstall = false
+          } else {
+            notes.push(
+              t('plan.note.installVia', {
+                spec: resolved.spec,
+                network: this.networkLabel(this.machineConfigFor(machineId).installNetwork, t),
+              }),
+            )
+          }
+        }
+        if (selection.syncConfig) {
+          notes.push(
+            configEntries.length > 0
+              ? t('plan.note.syncConfigCount', { count: configEntries.length })
+              : t('plan.note.noConfig'),
+          )
+        }
+        if (selection.syncData) {
+          const skipped = dataFiles.filter((file) => file.skipped !== undefined).length
+          notes.push(
+            t('plan.note.dataFiles', { included: dataFiles.length - skipped }) +
+              (skipped > 0 ? t('plan.note.dataFilesExcluded', { count: skipped }) : '') +
+              (sqliteCount > 0 ? t('plan.note.dataFilesSqlite', { count: sqliteCount }) : ''),
+          )
+        }
+      }
+      if (selection.action === 'uninstall' && remoteBundle === undefined) {
+        notes.push(t('plan.note.remoteNotInstalled'))
+        canInstall = false
+      }
+      if (selection.action === 'sync' && remoteBundle === undefined) {
+        notes.push(t('plan.note.remoteMissingForSync'))
+      }
+      const item: PlanItem = {
+        name: selection.name,
+        action: selection.action,
+        ...(localBundle?.version ? { localVersion: localBundle.version } : {}),
+        ...(remoteBundle?.version ? { remoteVersion: remoteBundle.version } : {}),
+        notes,
+        configEntries,
+        dataFiles,
+        dataTotalBytes,
+        canInstall,
+      }
+      if (!canInstall) {
+        warnings.push(t('plan.warning', { name: selection.name, reason: notes[notes.length - 1] ?? t('plan.notAllowed') }))
+      }
+      items.push(item)
+    }
+    return { machineId, conflictPolicy: request.conflictPolicy, items, warnings }
+  }
+
+  apply(machineId: string, request: ApplyRequest, extras: ApplyExtras, t: Translator): string {
+    const machine = this.resolveMachine(machineId, t)
+    return this.ops.start(
+      'apply',
+      t('op.apply', { name: machine.name }),
+      machineId,
+      async (handle) => {
+        const session = this.requireSession(machineId, t)
+        const errors: string[] = []
+        const done: string[] = []
+        let approvalRequired = false
+        for (const selection of request.plugins) {
+          const actions = {
+            install: t('action.install'),
+            sync: t('action.sync'),
+            uninstall: t('action.uninstall'),
+          }
+          const stepId = handle.addStep(`${actions[selection.action]} ${selection.name}`)
+          handle.step(stepId, 'running')
+          const details: string[] = []
+          try {
+            if (selection.action === 'uninstall') {
+              await this.uninstallRemotePlugin(session, selection.name, handle, t)
+              details.push(t('apply.detail.uninstalled'))
+            } else {
+              if (selection.action === 'install') {
+                await this.installRemotePlugin(session, selection.name, handle, extras.autoApproveBuilds === true, t)
+                details.push(t('apply.detail.installed'))
+              }
+              if (selection.syncConfig) {
+                const patchPath = join(this.paths.profileDir, 'cordis.patch.yml')
+                const entries = readLocalPatchEntries(patchPath, selection.name)
+                const result = await syncConfigToRemote(
+                  session.transport!,
+                  session.paths,
+                  selection.name,
+                  entries,
+                  request.conflictPolicy,
+                  posix.join(session.paths.backupsDir, handle.opId),
+                  (line) => handle.log(line),
+                  t,
+                )
+                if (result.changed) details.push(t('apply.detail.configAdded', { count: result.added }))
+                else if (result.skippedConflict > 0) details.push(t('apply.detail.configKeptRemote'))
+                else details.push(t('apply.detail.noConfig'))
+              }
+              if (selection.syncData) {
+                const roots = packageDataRoots(this.paths, selection.name)
+                const files = collectDataPlan(this.paths, selection.name, t)
+                const result = await syncDataToRemote(
+                  session.transport!,
+                  session.paths,
+                  selection.name,
+                  roots,
+                  files,
+                  request.conflictPolicy,
+                  posix.join(session.paths.backupsDir, handle.opId),
+                  true,
+                  (line) => handle.log(line),
+                  t,
+                )
+                details.push(
+                  t('apply.detail.dataSummary', {
+                    copied: result.copied,
+                    overwritten: result.overwritten,
+                    skipped: result.skipped,
+                    sqlite:
+                      result.sqliteCopied > 0
+                        ? t('apply.detail.dataSummarySqlite', { count: result.sqliteCopied })
+                        : '',
+                  }),
+                )
+                if (result.errors.length > 0) {
+                  throw new Error(
+                    t('apply.detail.dataSyncFailed', { errors: result.errors.join(t('sep.semicolon')) }),
+                  )
+                }
+              }
+            }
+            handle.step(stepId, 'done', details.join(t('sep.comma')))
+            done.push(selection.name)
+          } catch (error) {
+            const message = errorMessage(error)
+            if (error instanceof ServiceError && error.code === 'BUILD_APPROVAL_REQUIRED') approvalRequired = true
+            handle.step(stepId, 'error', message)
+            handle.log(t('apply.log.itemFailed', { name: selection.name, message }))
+            errors.push(t('apply.itemError', { name: selection.name, message }))
+          }
+        }
+        if (errors.length > 0) {
+          throw new ServiceError(
+            approvalRequired ? 'BUILD_APPROVAL_REQUIRED' : 'APPLY_FAILED',
+            errors.join(t('sep.semicolon')),
+          )
+        }
+        return { applied: done }
+      },
+      t,
+    )
+  }
+
+  private async restartSessionRuntime(
+    session: MachineSession & { tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+    handle: OperationHandle,
+    t: Translator,
+  ): Promise<void> {
+    const settings = this.getSettings()
+    const cfg = session.installConfig ?? this.machineConfigFor(session.status.machineId)
+    const transport = session.transport!
+    handle.log(t('restart.log.start'))
+    await stopRuntime(transport, session.paths)
+    const proxyPort = session.proxyTunnel?.remotePort
+    const run = await startRuntime(transport, session.paths, session.runtime, session.run.localPort, {
+      extraEnv: this.installEnv(settings, cfg, proxyPort),
+      t,
+      ...(proxyPort === undefined ? {} : { proxyPort }),
+      ...(cfg.npmRegistry === '' ? {} : { npmRegistry: cfg.npmRegistry }),
+      log: (line) => handle.log(line),
+    })
+    session.run = run
+    session.tunnel.setRemotePort(run.remotePort)
+    session.api = await RemoteApi.connect(run.localPort, run.token, t)
+    this.setStatus(session, 'connected', undefined, {
+      localPort: run.localPort,
+      remotePort: run.remotePort,
+      runtimeVersion: session.runtime.version,
+    })
+    handle.log(t('restart.log.done'))
+  }
+
+  private async installRemotePlugin(
+    session: MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+    name: string,
+    handle: OperationHandle,
+    autoApproveBuilds: boolean,
+    t: Translator,
+  ): Promise<void> {
+    const cfg = session.installConfig ?? this.machineConfigFor(session.status.machineId)
+    const local = await listLocalBundles(this.ctx, this.paths, t.locale)
+    const bundle = local.find((item) => item.name === name)
+    if (bundle === undefined) throw new Error(t('install.error.notInLocal', { name }))
+    const resolved = this.installSpecFor(bundle, t)
+    if (resolved.spec === undefined) throw new Error(resolved.reason ?? t('install.error.noSpec', { name }))
+    const spec = resolved.spec
+    const registryNote = cfg.npmRegistry === '' ? '' : t('install.log.registryNote', { registry: cfg.npmRegistry })
+    handle.log(
+      t('install.log.installing', { spec, network: this.networkLabel(cfg.installNetwork, t), registry: registryNote }),
+    )
+
+    const inspected = await session.api.inspect(spec, t)
+    if (inspected?.status !== 'accepted') {
+      throw new Error(
+        t('install.error.inspectRejected', {
+          problem: inspected?.problem ?? 'unknown',
+          reason: inspected?.reason ?? '',
+        }).trim(),
+      )
+    }
+    if (inspected.bundle === false) throw new Error(t('install.error.notBundle'))
+    if (typeof inspected.name === 'string' && inspected.name !== name) {
+      handle.log(t('install.log.nameMismatch', { manifest: inspected.name, local: name }))
+    }
+
+    const baseOptions: Record<string, unknown> = { requestId: randomUUID(), saveExact: true, enabled: true }
+    let result = await session.api.installBundle(spec, baseOptions, t)
+    if (result?.application === 'failed' && Array.isArray(result.pendingBuilds) && result.pendingBuilds.length > 0) {
+      if (!autoApproveBuilds) {
+        throw new ServiceError(
+          'BUILD_APPROVAL_REQUIRED',
+          t('install.error.buildApproval', { builds: result.pendingBuilds.join(', ') }),
+        )
+      }
+      handle.log(t('install.log.buildApproved', { builds: result.pendingBuilds.join(', ') }))
+      result = await session.api.installBundle(
+        spec,
+        {
+          ...baseOptions,
+          requestId: randomUUID(),
+          approvedBuilds: result.pendingBuilds,
+        },
+        t,
+      )
+    }
+    if (result?.application === 'failed') {
+      const code = result.error?.code ?? 'unknown'
+      const diagnostic = result.error?.diagnostic ?? ''
+      throw new Error(
+        t('install.error.failed', {
+          code,
+          detail: diagnostic !== '' ? t('install.error.diagnosticDetail', { diagnostic: diagnostic.slice(0, 300) }) : '',
+        }),
+      )
+    }
+    const hits = session.proxyTunnel?.hits ?? 0
+    if (cfg.installNetwork === 'tunnel') {
+      handle.log(t('install.log.proxyHits', { count: hits }))
+    }
+    const target = `${name}${typeof result?.version === 'string' ? `@${result.version}` : ''}`
+    handle.log(t('install.log.installed', { target, application: String(result?.application ?? 'applied') }))
+    if (result?.application === 'restart-required') {
+      await this.restartSessionRuntime(session, handle, t)
+    }
+  }
+
+  private async uninstallRemotePlugin(
+    session: MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+    name: string,
+    handle: OperationHandle,
+    t: Translator,
+  ): Promise<void> {
+    const result = await session.api.removeBundle(name, t)
+    if (result?.application === 'failed') {
+      const code = result.error?.code ?? 'unknown'
+      const diagnostic = result.error?.diagnostic ?? ''
+      throw new Error(
+        t('uninstall.error.failed', { code, detail: diagnostic !== '' ? ` ${diagnostic}` : '' }).trim(),
+      )
+    }
+    handle.log(t('uninstall.log.done', { name }))
+    if (result?.application === 'restart-required') {
+      await this.restartSessionRuntime(session, handle, t)
+    }
+  }
+
+  dispose(): void {
+    for (const session of this.sessions.values()) {
+      if (session.tunnel !== undefined) void session.tunnel.close()
+      if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
+    }
+    this.sessions.clear()
+  }
+}

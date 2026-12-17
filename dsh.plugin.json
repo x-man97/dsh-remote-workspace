@@ -1,0 +1,14 @@
+{
+  "id": "dsh-remote-workspace",
+  "name": "Remote Workspace",
+  "version": "0.1.0",
+  "main": "./lib/index.js",
+  "description": "Remote workspaces for DeepSeek Harness: remote DSH server runtime, local rendering, remote plugin management and config/data sync.",
+  "engines": {
+    "dsh": ">=0.3.0-rc.3"
+  },
+  "contributes": {
+    "tools": [],
+    "skills": []
+  }
+}

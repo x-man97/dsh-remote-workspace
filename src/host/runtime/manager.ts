@@ -1,0 +1,446 @@
+import { posix } from 'node:path'
+
+import type { Settings } from '../../shared/types.js'
+import { REMOTE_NODE_VERSION } from '../../shared/types.js'
+import type { Translator } from '../i18n.js'
+import type { SshTransport } from '../ssh/transport.js'
+import { nodeSatisfies, shq } from '../util.js'
+
+export interface RemotePaths {
+  remoteHome: string
+  root: string
+  runtimeDir: string
+  homeDir: string
+  agentsDir: string
+  runDir: string
+  logsDir: string
+  uploadsDir: string
+  backupsDir: string
+  profileDir: string
+  profileName: string
+  runFile: string
+  logFile: string
+  dshVersion: string
+}
+
+export function resolveRemotePaths(remoteHome: string, settings: Settings, dshVersion: string): RemotePaths {
+  const rootSetting =
+    settings.remoteRoot === '~'
+      ? remoteHome
+      : settings.remoteRoot.startsWith('~/')
+        ? `${remoteHome}${settings.remoteRoot.slice(1)}`
+        : settings.remoteRoot
+  const root = posix.normalize(rootSetting)
+  const homeDir = posix.join(root, 'home')
+  const profileName = settings.profileName
+  return {
+    remoteHome,
+    root,
+    runtimeDir: posix.join(root, 'runtime'),
+    homeDir,
+    agentsDir: posix.join(root, 'agents'),
+    runDir: posix.join(root, 'run'),
+    logsDir: posix.join(root, 'logs'),
+    uploadsDir: posix.join(root, 'uploads'),
+    backupsDir: posix.join(root, 'backups'),
+    profileDir: posix.join(homeDir, 'profiles', profileName),
+    profileName,
+    runFile: posix.join(root, 'run', 'remote.json'),
+    logFile: posix.join(root, 'logs', 'runtime.log'),
+    dshVersion,
+  }
+}
+
+export interface RemoteProbe {
+  os: 'Linux' | 'Darwin'
+  arch: 'arm64' | 'x64'
+  systemNode?: { path: string; version: string; binDir: string }
+  systemNpm?: string
+  hasCurl: boolean
+  hasTar: boolean
+}
+
+export async function probeRemote(transport: SshTransport, t: Translator): Promise<RemoteProbe> {
+  const script = [
+    'echo "OS=$(uname -s 2>/dev/null || true)"',
+    'echo "ARCH=$(uname -m 2>/dev/null || true)"',
+    'NODE_BIN=$(command -v node 2>/dev/null || true); echo "NODE_BIN=$NODE_BIN"',
+    'if [ -n "$NODE_BIN" ]; then echo "NODE_VER=$($NODE_BIN -v 2>/dev/null || true)"; fi',
+    'NPM_BIN=$(command -v npm 2>/dev/null || true); echo "NPM_BIN=$NPM_BIN"',
+    'echo "CURL=$(command -v curl 2>/dev/null || true)"',
+    'echo "TAR=$(command -v tar 2>/dev/null || true)"',
+  ].join('; ')
+  const result = await transport.exec(script, { timeoutMs: 30000 })
+  const values: Record<string, string> = {}
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const idx = line.indexOf('=')
+    if (idx > 0) values[line.slice(0, idx)] = line.slice(idx + 1).trim()
+  }
+  const rawOs = values.OS ?? ''
+  const rawArch = values.ARCH ?? ''
+  const os = rawOs === 'Linux' ? 'Linux' : rawOs === 'Darwin' ? 'Darwin' : undefined
+  if (os === undefined) throw new Error(t('runtime.error.unsupportedOs', { os: rawOs || t('common.unknown') }))
+  const arch = rawArch === 'arm64' || rawArch === 'aarch64' ? 'arm64' : rawArch === 'x86_64' || rawArch === 'amd64' ? 'x64' : undefined
+  if (arch === undefined) throw new Error(t('runtime.error.unsupportedArch', { arch: rawArch || t('common.unknown') }))
+  const nodeBin = values.NODE_BIN ?? ''
+  return {
+    os,
+    arch,
+    ...(nodeBin !== '' && (values.NODE_VER ?? '') !== ''
+      ? { systemNode: { path: nodeBin, version: values.NODE_VER ?? '', binDir: posix.dirname(nodeBin) } }
+      : {}),
+    ...(values.NPM_BIN !== undefined && values.NPM_BIN !== '' ? { systemNpm: values.NPM_BIN } : {}),
+    hasCurl: (values.CURL ?? '') !== '',
+    hasTar: (values.TAR ?? '') !== '',
+  }
+}
+
+export interface RemoteRuntime {
+  version: string
+  nodePath: string
+  nodeBinDir: string
+  npmCommand: string
+  appDir: string
+  dshBin: string
+  pnpmWrapper: string
+  runtimeBinDir: string
+  nodeSource: 'system' | 'managed'
+}
+
+function pathExport(rt: Pick<RemoteRuntime, 'runtimeBinDir' | 'nodeBinDir'>): string {
+  return `export PATH=${shq(rt.runtimeBinDir)}:${shq(rt.nodeBinDir)}:/usr/local/bin:/usr/bin:/bin:"$PATH"; `
+}
+
+export async function ensureRuntime(
+  transport: SshTransport,
+  paths: RemotePaths,
+  probe: RemoteProbe,
+  options: { pnpmVersion: string; log: (line: string) => void; proxyUrl?: string; npmRegistry?: string; t: Translator },
+): Promise<RemoteRuntime> {
+  const { t } = options
+  const satisfies = nodeSatisfies()
+  const proxyUrl = options.proxyUrl
+  const netLabel = proxyUrl === undefined ? t('network.direct') : t('runtime.net.viaTunnel')
+  const registry = options.npmRegistry?.trim() ?? ''
+  const registryEnv = registry === '' ? '' : `npm_config_registry=${shq(registry)} `
+  const registryArgs = registry === '' ? '' : `--registry=${shq(registry)} `
+  const proxyPrefix =
+    proxyUrl === undefined
+      ? ''
+      : 'env ' +
+        [
+          `http_proxy=${shq(proxyUrl)}`,
+          `https_proxy=${shq(proxyUrl)}`,
+          `HTTP_PROXY=${shq(proxyUrl)}`,
+          `HTTPS_PROXY=${shq(proxyUrl)}`,
+          `ALL_PROXY=${shq(proxyUrl)}`,
+          `all_proxy=${shq(proxyUrl)}`,
+          `NO_PROXY=${shq('127.0.0.1,localhost,::1')}`,
+          `no_proxy=${shq('127.0.0.1,localhost,::1')}`,
+          `npm_config_proxy=${shq(proxyUrl)}`,
+          `npm_config_https_proxy=${shq(proxyUrl)}`,
+        ].join(' ') +
+        ' '
+  let nodeSource: 'system' | 'managed' = 'system'
+  let nodePath: string
+  let nodeBinDir: string
+  let npmCommand: string
+
+  if (probe.systemNode !== undefined && probe.systemNpm !== undefined && satisfies(probe.systemNode.version)) {
+    nodePath = probe.systemNode.path
+    nodeBinDir = probe.systemNode.binDir
+    npmCommand = shq(probe.systemNpm)
+    options.log(t('runtime.log.reuseNode', { version: probe.systemNode.version, path: nodePath }))
+  } else {
+    nodeSource = 'managed'
+    const os = probe.os === 'Darwin' ? 'darwin' : 'linux'
+    const nodeDirName = `node-v${REMOTE_NODE_VERSION}-${os}-${probe.arch}`
+    const nodeDir = posix.join(paths.runtimeDir, nodeDirName)
+    nodePath = posix.join(nodeDir, 'bin', 'node')
+    nodeBinDir = posix.join(nodeDir, 'bin')
+    let installed = false
+    const check = await transport.exec(`test -x ${shq(nodePath)} && ${shq(nodePath)} -v 2>/dev/null || true`, { timeoutMs: 30000 })
+    if (satisfies(check.stdout)) installed = true
+    if (!installed) {
+      if (!probe.hasCurl) throw new Error(t('runtime.error.noCompatibleNode', { version: REMOTE_NODE_VERSION }))
+      const ext = os === 'darwin' ? 'tar.gz' : 'tar.xz'
+      const file = `${nodeDirName}.${ext}`
+      const url1 = `https://nodejs.org/dist/v${REMOTE_NODE_VERSION}/${file}`
+      const url2 = `https://npmmirror.com/mirrors/node/v${REMOTE_NODE_VERSION}/${file}`
+      options.log(t('runtime.log.downloadNode', { version: REMOTE_NODE_VERSION, os: probe.os, arch: probe.arch, network: netLabel }))
+      const archive = posix.join(paths.runtimeDir, `.node-download.${ext}`)
+      const script = [
+        `mkdir -p ${shq(paths.runtimeDir)}`,
+        `cd ${shq(paths.runtimeDir)}`,
+        `if ! ${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url1)}; then ` +
+          `${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url2)}; fi`,
+        `tar -xf ${shq(archive)} -C ${shq(paths.runtimeDir)}`,
+        `rm -f ${shq(archive)}`,
+        `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
+      ].join(' && ')
+      await transport.execChecked(script, { timeoutMs: 600000 })
+      options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
+    } else {
+      options.log(t('runtime.log.reuseManagedNode', { dir: nodeDir }))
+    }
+    npmCommand = `${shq(nodePath)} ${shq(posix.join(nodeDir, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))}`
+  }
+
+  const appDir = posix.join(paths.runtimeDir, `dsh-${paths.dshVersion}`)
+  const dshBin = posix.join(appDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  const pnpmCjs = posix.join(appDir, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
+  const runtimeBinDir = posix.join(appDir, 'bin')
+  const pnpmWrapper = posix.join(runtimeBinDir, 'pnpm')
+
+  const checkApp = await transport.exec(
+    `test -f ${shq(dshBin)} && test -f ${shq(pnpmCjs)} && echo OK || echo MISSING`,
+    { timeoutMs: 30000 },
+  )
+  if (!checkApp.stdout.includes('OK')) {
+    options.log(
+      t('runtime.log.installDsh', {
+        version: paths.dshVersion,
+        pnpm: options.pnpmVersion,
+        network: netLabel,
+        registry: registry === '' ? '' : t('runtime.log.installDshRegistry', { registry }),
+      }),
+    )
+    const npmProxyArgs =
+      proxyUrl === undefined ? '' : `--proxy=${shq(proxyUrl)} --https-proxy=${shq(proxyUrl)} `
+    const script = [
+      `mkdir -p ${shq(appDir)}`,
+      `cd ${shq(appDir)}`,
+      `export PATH=${shq(nodeBinDir)}:/usr/local/bin:/usr/bin:/bin:"$PATH"`,
+      `${proxyPrefix}${registryEnv}${npmCommand} install ${registryArgs}${npmProxyArgs}--prefix ${shq(appDir)} --no-audit --no-fund --no-package-lock --loglevel=error ` +
+        `@deepseek-ai/dsh@${shq(paths.dshVersion)} pnpm@${shq(options.pnpmVersion)}`,
+    ].join(' && ')
+    await transport.execChecked(script, { timeoutMs: 1200000, maxBytes: 4 * 1024 * 1024 })
+    const verify = await transport.exec(
+      `test -f ${shq(dshBin)} && test -f ${shq(pnpmCjs)} && echo OK || echo MISSING`,
+      { timeoutMs: 30000 },
+    )
+    if (!verify.stdout.includes('OK')) throw new Error(t('runtime.error.missingEntry'))
+    options.log(t('runtime.log.installDone', { network: netLabel }))
+  } else {
+    options.log(t('runtime.log.reuseDsh', { version: paths.dshVersion }))
+  }
+
+  const wrapperScript = [
+    `mkdir -p ${shq(runtimeBinDir)}`,
+    `cat > ${shq(pnpmWrapper)} <<'DRW_PNPM_EOF'`,
+    '#!/bin/sh',
+    `exec ${shq(nodePath)} ${shq(pnpmCjs)} "$@"`,
+    'DRW_PNPM_EOF',
+    `chmod +x ${shq(pnpmWrapper)}`,
+  ].join('\n')
+  await transport.execChecked(wrapperScript, { timeoutMs: 30000 })
+
+  return {
+    version: paths.dshVersion,
+    nodePath,
+    nodeBinDir,
+    npmCommand,
+    appDir,
+    dshBin,
+    pnpmWrapper,
+    runtimeBinDir,
+    nodeSource,
+  }
+}
+
+export async function ensureProfile(
+  transport: SshTransport,
+  paths: RemotePaths,
+  rt: RemoteRuntime,
+  log: (line: string) => void,
+  t: Translator,
+): Promise<void> {
+  const manifest = posix.join(paths.profileDir, 'package.json')
+  const check = await transport.exec(`test -f ${shq(manifest)} && echo YES || echo NO`, { timeoutMs: 30000 })
+  if (check.stdout.includes('YES')) return
+  log(t('profile.log.init'))
+  const initLog = posix.join(paths.logsDir, 'profile-init.log')
+  const script = [
+    `mkdir -p ${shq(paths.homeDir)} ${shq(paths.agentsDir)} ${shq(paths.logsDir)}`,
+    `cd ${shq(paths.homeDir)}`,
+    pathExport(rt) +
+      `env DSH_HOME=${shq(paths.homeDir)} DSH_AGENTS_HOME=${shq(paths.agentsDir)} ` +
+      `${shq(rt.nodePath)} ${shq(rt.dshBin)} --profile ${shq(paths.profileName)} --from-default-profile web --dump-config ` +
+      `> ${shq(initLog)} 2>&1`,
+  ].join(' && ')
+  try {
+    await transport.execChecked(script, { timeoutMs: 300000 })
+  } catch (error) {
+    const tail = await transport.exec(`tail -n 20 ${shq(initLog)} 2>/dev/null || true`, { timeoutMs: 15000 })
+    throw new Error(
+      t('profile.error.initFailed', {
+        detail: tail.stdout.trim().slice(-800) || (error as Error).message,
+      }),
+    )
+  }
+  const verify = await transport.exec(`test -f ${shq(manifest)} && echo YES || echo NO`, { timeoutMs: 30000 })
+  if (!verify.stdout.includes('YES')) throw new Error(t('profile.error.missingManifest'))
+  log(t('profile.log.done', { name: paths.profileName }))
+}
+
+export interface RunInfo {
+  pid: number
+  version: string
+  remotePort: number
+  localPort: number
+  launchUrl: string
+  token: string
+  startedAt: string
+  /** Remote reverse-proxy port injected via HTTP(S)_PROXY when plugin installs go through the SSH tunnel. */
+  proxyPort?: number
+  /** npm registry mirror injected via npm_config_registry for runtime and plugin installs. */
+  npmRegistry?: string
+}
+
+export async function readRunInfo(transport: SshTransport, paths: RemotePaths): Promise<RunInfo | undefined> {
+  try {
+    const sftp = await transport.sftp()
+    const raw = await sftp.readFile(paths.runFile)
+    const parsed = JSON.parse(raw.toString('utf8')) as Partial<RunInfo>
+    if (typeof parsed.pid !== 'number' || typeof parsed.remotePort !== 'number' || typeof parsed.launchUrl !== 'string') {
+      return undefined
+    }
+    let token = typeof parsed.token === 'string' ? parsed.token : ''
+    if (token === '') {
+      try {
+        token = new URL(parsed.launchUrl).searchParams.get('token') ?? ''
+      } catch {
+        token = ''
+      }
+    }
+    return {
+      pid: parsed.pid,
+      version: typeof parsed.version === 'string' ? parsed.version : '',
+      remotePort: parsed.remotePort,
+      localPort: typeof parsed.localPort === 'number' ? parsed.localPort : 0,
+      launchUrl: parsed.launchUrl,
+      token,
+      startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : '',
+      ...(typeof parsed.proxyPort === 'number' && parsed.proxyPort > 0 ? { proxyPort: parsed.proxyPort } : {}),
+      ...(typeof parsed.npmRegistry === 'string' && parsed.npmRegistry !== '' ? { npmRegistry: parsed.npmRegistry } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export async function isPidAlive(transport: SshTransport, pid: number): Promise<boolean> {
+  try {
+    const result = await transport.exec(`kill -0 ${pid} 2>/dev/null && echo YES || echo NO`, { timeoutMs: 15000 })
+    return result.stdout.includes('YES')
+  } catch {
+    return false
+  }
+}
+
+export async function startRuntime(
+  transport: SshTransport,
+  paths: RemotePaths,
+  rt: RemoteRuntime,
+  localPort: number,
+  options: {
+    extraEnv?: Record<string, string>
+    log: (line: string) => void
+    startupTimeoutMs?: number
+    proxyPort?: number
+    npmRegistry?: string
+    t: Translator
+  },
+): Promise<RunInfo> {
+  const { t } = options
+  const extra = Object.entries(options.extraEnv ?? {})
+    .map(([key, value]) => `${key}=${shq(value)}`)
+    .join(' ')
+  const script = [
+    `mkdir -p ${shq(paths.homeDir)} ${shq(paths.agentsDir)} ${shq(paths.runDir)} ${shq(paths.logsDir)}`,
+    `: > ${shq(paths.logFile)}`,
+    `cd ${shq(paths.homeDir)}`,
+    pathExport(rt) +
+      `nohup env DSH_HOME=${shq(paths.homeDir)} DSH_AGENTS_HOME=${shq(paths.agentsDir)} ${extra} ` +
+      `${shq(rt.nodePath)} ${shq(rt.dshBin)} --profile ${shq(paths.profileName)} --host 127.0.0.1 --port 0 --no-open ` +
+      `--trusted-host 127.0.0.1:${localPort} >> ${shq(paths.logFile)} 2>&1 < /dev/null &`,
+    'echo "PID=$!"',
+  ].join('\n')
+  const started = await transport.exec(script, { timeoutMs: 30000 })
+  const pidMatch = /PID=(\d+)/.exec(started.stdout)
+  const pid = pidMatch === null ? 0 : Number(pidMatch[1])
+  if (pid === 0) throw new Error(t('runtime.error.startFailed', { detail: started.stderr.trim().slice(0, 400) }))
+  options.log(t('runtime.log.processStarted', { pid }))
+
+  const timeoutMs = options.startupTimeoutMs ?? 180000
+  const deadline = Date.now() + timeoutMs
+  const sftp = await transport.sftp()
+  let url: string | undefined
+  let attempt = 0
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    attempt += 1
+    let logText = ''
+    try {
+      logText = (await sftp.readFile(paths.logFile)).toString('utf8')
+    } catch {
+      // log file not ready yet
+    }
+    const match = /dsh web:\s*(https?:\/\/\S+)/.exec(logText)
+    if (match !== null) {
+      url = match[1]
+      break
+    }
+    if (attempt % 4 === 0) {
+      const alive = await isPidAlive(transport, pid)
+      if (!alive) {
+        const tail = logText.trim().split(/\r?\n/).slice(-8).join('\n')
+        throw new Error(t('runtime.error.exitedAfterStart', { detail: tail.slice(0, 800) }))
+      }
+    }
+  }
+  if (url === undefined) {
+    const tail = await transport.exec(`tail -n 12 ${shq(paths.logFile)} 2>/dev/null || true`, { timeoutMs: 15000 })
+    throw new Error(t('runtime.error.startTimeout', { detail: tail.stdout.trim().slice(-800) }))
+  }
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(url)
+  } catch {
+    throw new Error(t('runtime.error.badUrl', { url }))
+  }
+  const remotePort = Number(parsedUrl.port)
+  const token = parsedUrl.searchParams.get('token') ?? ''
+  if (!Number.isInteger(remotePort) || remotePort <= 0 || token === '') {
+    throw new Error(t('runtime.error.urlMissingPortOrToken', { url: url.replace(/token=[^&]+/, 'token=***') }))
+  }
+  const info: RunInfo = {
+    pid,
+    version: rt.version,
+    remotePort,
+    localPort,
+    launchUrl: url,
+    token,
+    startedAt: new Date().toISOString(),
+    ...(options.proxyPort !== undefined && options.proxyPort > 0 ? { proxyPort: options.proxyPort } : {}),
+    ...(options.npmRegistry !== undefined && options.npmRegistry !== '' ? { npmRegistry: options.npmRegistry } : {}),
+  }
+  const serialized = JSON.stringify(info)
+  await sftp.writeFile(paths.runFile, `${serialized}\n`, 0o600)
+  options.log(t('runtime.log.ready', { port: remotePort }))
+  return info
+}
+
+export async function stopRuntime(transport: SshTransport, paths: RemotePaths): Promise<boolean> {
+  const run = await readRunInfo(transport, paths)
+  if (run === undefined) return false
+  const script = [
+    `kill -TERM ${run.pid} 2>/dev/null || true`,
+    `i=0; while kill -0 ${run.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 0.2; i=$((i+1)); done`,
+    `kill -KILL ${run.pid} 2>/dev/null || true`,
+    `rm -f ${shq(paths.runFile)}`,
+    'true',
+  ].join('; ')
+  await transport.exec(script, { timeoutMs: 30000 })
+  return true
+}
