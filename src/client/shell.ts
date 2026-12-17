@@ -247,15 +247,23 @@ export async function closeRemoteTab(tabId: string): Promise<void> {
     overlayVisible: remaining.length === 0 ? false : s.overlayVisible,
     refreshTick: s.refreshTick + 1,
   }))
+}
+
+/** The tab's × button: close only the view; keep the tunnel/connection alive so reopening is instant. */
+export async function closeTabKeepingConnection(tabId: string): Promise<void> {
+  const tab = state.tabs.find((item) => item.id === tabId)
+  if (tab === undefined) return
+  await closeRemoteTab(tabId)
+  shellToast(t('shell.tabClosedKept', { title: tab.title }))
+}
+
+export async function disconnectTab(tab: RemoteTab): Promise<void> {
+  await closeRemoteTab(tab.id)
   try {
     await apiPost('/disconnect', { machineId: tab.machineId })
   } catch {
     // disconnect is best effort
   }
-}
-
-export async function disconnectTab(tab: RemoteTab): Promise<void> {
-  await closeRemoteTab(tab.id)
   shellToast(t('shell.tabClosed', { title: tab.title }))
 }
 

@@ -45,7 +45,7 @@ Design doc (Chinese): [docs/design.md](docs/design.md).
 
 **Local rendering & window modes**
 
-- Desktop overlay multi-tab (default on Desktop): uses `window.dshDesktop.browser` webview leases plus a persistent top tab bar — "Local DSH" is always the first tab, one remote tab per machine (separate webview/partition, switching does not reload, closing a tab only drops the tunnel and keeps the remote runtime alive). On Windows the tab bar shares the 40px caption strip with DSH's own caption menu / sidebar toggle and reserves room for both.
+- Desktop overlay multi-tab (default on Desktop): uses `window.dshDesktop.browser` webview leases plus a persistent top tab bar — "Local DSH" is always the first tab, one remote tab per machine (separate webview/partition, switching does not reload; closing a tab only closes the view and keeps the tunnel/connection and the remote runtime alive — reopening from the host card is instant; use the Disconnect button to drop the tunnel). On Windows the tab bar shares the 40px caption strip with DSH's own caption menu / sidebar toggle and reserves room for both.
 - Window mode setting: `auto` (default; overlay on Desktop when the bridge is available, otherwise a browser tab), `overlay` (in-window overlay tabs), `external-browser` (system browser window via `window.open`; subject to browser popup blocking and the shared `127.0.0.1` cookie jar across ports).
 
 **Remote Plugins page**
@@ -196,7 +196,7 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 
 **本地渲染与窗口形态**
 
-- 桌面端浮层多标签（桌面默认）：`window.dshDesktop.browser` webview 租约 + 顶部常驻标签栏——「本地 DSH」固定为第一个标签，每台机器一个远端标签（独立 webview/partition，切换不重载，关闭标签只断隧道、默认保活远端运行时）。Windows 下标签栏与 DSH 自身标题条（应用/编辑菜单、侧栏折叠按钮）共用顶部 40px 并为其留位，避免重叠。
+- 桌面端浮层多标签（桌面默认）：`window.dshDesktop.browser` webview 租约 + 顶部常驻标签栏——「本地 DSH」固定为第一个标签，每台机器一个远端标签（独立 webview/partition，切换不重载；关闭标签只关闭视图，保留隧道连接与远端运行时，从主机卡片重新打开即时恢复；需断开请点「断开」）。Windows 下标签栏与 DSH 自身标题条（应用/编辑菜单、侧栏折叠按钮）共用顶部 40px 并为其留位，避免重叠。
 - 设置页「窗口形态」：`auto`（默认；桌面端有浮层桥时用浮层，否则浏览器新标签页）、`overlay`（主窗口内浮层多标签）、`external-browser`（系统浏览器窗口，`window.open`；受浏览器弹窗拦截与同主机 `127.0.0.1` 多端口共享 Cookie 罐限制）。
 
 **远程插件页**

@@ -2,7 +2,7 @@ import { useSyncExternalStore, type ReactElement } from 'react'
 
 import { RemoteWindow } from './RemoteWindow'
 import {
-  closeRemoteTab,
+  closeTabKeepingConnection,
   disconnectTab,
   getShellState,
   reloadTab,
@@ -31,7 +31,7 @@ export function RemoteShell(): ReactElement {
         onSelect={selectShellTab}
         onSelectLocal={selectLocalTab}
         onCloseTab={(tabId) => {
-          void closeRemoteTab(tabId)
+          void closeTabKeepingConnection(tabId)
         }}
         onDisconnect={(tab) => {
           void disconnectTab(tab)

@@ -277,6 +277,7 @@ export const en: Record<keyof typeof zh, string> = {
   'shell.waitTimeout': 'Timed out waiting for the operation to finish',
   'shell.connectFailed': 'Connection failed: {message}',
   'shell.tabClosed': 'Closed the remote tab for {title} and disconnected the tunnel (remote runtime kept)',
+  'shell.tabClosedKept': 'Closed the remote window for {title}; the connection is kept (reopen it from the host card)',
   'shell.connectingTitle': 'Connecting to remote workspace…',
   'shell.connectingBody': 'Connecting to the remote workspace, please wait…',
   'shell.popupBlocked': 'The browser blocked the new tab: allow pop-ups, or click the link below the workspace card to open it',

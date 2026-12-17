@@ -274,6 +274,7 @@ export const zh = {
   'shell.waitTimeout': '等待操作完成超时',
   'shell.connectFailed': '连接失败：{message}',
   'shell.tabClosed': '已关闭 {title} 的远端标签并断开隧道（远端运行时保留）',
+  'shell.tabClosedKept': '已关闭 {title} 的远端窗口，连接保持（可在主机卡片重新打开）',
   'shell.connectingTitle': '正在连接远端工作区…',
   'shell.connectingBody': '正在连接远端工作区，请稍候…',
   'shell.popupBlocked': '浏览器拦截了新标签页：请允许弹窗，或点击工作区卡片下方的链接打开',
