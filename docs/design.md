@@ -284,12 +284,66 @@ stateDiagram-v2
 | 模式（设置页选项） | 行为 | 默认 | 阶段 |
 |---|---|---|---|
 | `remote-native` | 远端运行时使用托管 home 自己的凭据：用户在远端窗口的 Models 设置写入 `home/.credentials.yaml`，或启动时注入远端侧自有环境变量 | 可选 | v1 |
-| `local-env` | 启动远端运行时经 exec 注入本地读取到的模型密钥环境变量（只存在远端进程环境，不落盘），界面明确提示；每次重启重新注入 | 默认 | v1 |
-| `local-proxy` | SSH 反向隧道 + 本机代理把模型请求代理回本地并注入真实 key，真实 key 不出本机；托管 home 只保留占位凭据与指向反向端口的 baseURL 重定向（与 `dsh-remote-explorer` 的路径路由代理同构） | 可选 | v1（已实现） |
+| `local-env` | 启动远端运行时经 exec 注入本地读取到的模型密钥环境变量（只存在远端进程环境，不落盘），界面明确提示；每次重启重新注入 | 可选 | v1 |
+| `local-proxy` | SSH 反向隧道 + 本机代理把模型请求代理回本地并注入真实凭据（API Key 或本地 DeepSeek 账号 token），真实凭据不出本机；托管 home 只保留占位凭据与指向反向端口的 baseURL 重定向（与 `dsh-remote-explorer` 的路径路由代理同构）；同时把本地 `agent-default-model` 镜像到远端 profile（`deepseek-account` 映射为 `deepseek-official`） | 默认 | v1（已实现） |
 
-因为远端 `DSH_HOME` 完全隔离，默认的 `local-env` 会把本地解析到的 API Key 环境变量在启动远端运行时注入（不落盘）；`remote-native` 不会自动读取远端用户 `~/.dsh/.credentials.yaml`，需在远端窗口的 Models 设置中配置；需要密钥不出本机的场景可切换到 `local-proxy`。
+因为远端 `DSH_HOME` 完全隔离，默认的 `local-proxy` 通过反向隧道把模型请求代理回本机并注入真实凭据（真实凭据不出本机，支持 API Key 与本地 DeepSeek 账号登录）；`local-env` 可显式选择，把本地解析到的 API Key 环境变量在启动远端运行时注入（不落盘，仅 API Key）；`remote-native` 不会自动读取远端用户 `~/.dsh/.credentials.yaml`，需在远端窗口的 Models 设置中配置。
 
-配置同步不包含核心模型配置条目；「默认模型」类核心配置不随插件配置同步，远端首次打开时用户自行选择（或经 `remote-native` 在远端窗口设置）。
+配置同步不包含核心模型配置条目；本地默认模型选择（`agent-default-model`，含 `reasoningEffort`）在 `local-env` / `local-proxy` 模式下由插件镜像到远端 profile（账号路由 `deepseek-account` 映射为持有注入凭据的 `deepseek-official`，切回 `remote-native` 时恢复远端原有选择）。
+
+#### 4.6.1 本地 DeepSeek 账号与模型选择提供给远端（`local-proxy` 扩展）
+
+**背景**：DSH 本地登录有两种互不相通的凭据——API Key（`.credentials.yaml` 的 `refs.DEEPSEEK_API_KEY`，`deepseek-official` 路由，请求头 `x-api-key`）与 DeepSeek 账号登录（`records['deepseek-account-platform/default']`，`deepseek-account` 路由，请求头 `x-dsh-auth-token`）。此前 `local-env` / `local-proxy` 只解析 API Key，纯账号登录的本机在远端没有可用模型；且本地 `agent-default-model` 选择未同步，远端恒用模板默认 `deepseek-official/deepseek-flash`（无 `reasoningEffort`）。本扩展把账号登录与本地默认模型接入现有 `local-proxy` 反向隧道，真实凭据仍不出本机。
+
+**DSH 0.3 事实（实现依据）**：
+
+- 账号 grant：`.credentials.yaml` 的 `records['deepseek-account-platform/default']` = `{ kind: 'grant', payload: { version: 1, token, issuer } }`；无 refresh token，推理 401 时账号服务 `rejectToken()` 删除本地记录并登出。
+- 账号推理：请求头 `x-dsh-auth-token: <token>` + `x-client-platform` / `x-client-version`；账号服务只在请求目的 origin 等于 `inferenceOrigin`（默认 `https://api.deepseek.com`）时释放 token，并拒绝 `dsh_mock_*` token 与 loopback issuer；Messages 端点与 API Key 路由相同：`<baseURL>/v1/messages`（默认 baseURL `https://api.deepseek.com/anthropic`）；账号模型目录来自 `https://api.deepseek.com/models`。
+- API Key 路由 `deepseek-official`：ref `DEEPSEEK_API_KEY` → `x-api-key`；内置模型目录 `deepseek-flash`、`deepseek-v4-pro`；baseURL 源站不是 `https://api.deepseek.com` 时不跟随 `/models`。
+- 远端托管 profile（`web` 模板）同时挂载两条路由，默认 `agent-default-model: deepseek-official/deepseek-flash`。
+
+**凭据解析（`src/host/credential/local-credentials.ts`）**：
+
+1. `DEEPSEEK_API_KEY`：本地 `.credentials.yaml` refs → 进程环境变量 → `$DSH_HOME/.env`；
+2. 无 API Key 时回退 `records['deepseek-account-platform/default']`：要求 `kind === 'grant'`、`payload.version === 1`、token 非空且不以 `dsh_mock_` 开头、issuer 为 http(s) 且非 loopback；
+3. 两者都有时按本地默认模型路由偏好选择：`agent-default-model.provider === 'deepseek-account'` 优先账号 token，否则优先 API Key；
+4. 账号凭据头：`x-dsh-auth-token` + `x-client-platform: web` + `x-client-version: <本地 DSH 版本>`（`paths.dshVersion`）。
+
+**本机代理（`src/host/credential/proxy.ts`，`/deepseek/*`）**：
+
+- 远端仍以 `deepseek-official` 路由承载：环境注入占位 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL=http://127.0.0.1:<反向端口>/deepseek`；代理按上面规则实时解析本地凭据并替换占位认证头（`x-api-key` / `authorization` / `x-dsh-auth-token` / `x-client-*` 等远端带来的头一律剥离），再转发到本地上游（`DEEPSEEK_BASE_URL` 或官方端点）；
+- 账号 token 只允许发往官方源站：目标 origin ≠ `https://api.deepseek.com`（可经构造参数 `inferenceOrigin` 覆盖，默认官方）时直接返回 502 `accountOrigin`，绝不外发 token；
+- 每次请求重新读取本地凭据与本地默认模型路由：本地重新登录换新 token 后无需重连即生效；本地登出（记录被删）后代理随即返回 502 `noCredential`；
+- 远端 `deepseek-account` 路由仍无凭据（模型为空），远端模型列表为 `deepseek-official` 内置目录 `deepseek-flash` / `deepseek-v4-pro`（代理 baseURL 非官方源站，不跟随 `/models`）。
+
+**默认模型镜像（`src/host/model-providers.ts`）**：
+
+- `readLocalDefaultModel()` 读取本地 `agent-default-model`（profile patch 先、home patch 覆盖，保持 last-wins）；
+- `local-env` / `local-proxy` 连接时由 `syncRemoteModelProviders()` 把该行写入远端 profile `cordis.patch.yml`：`provider` 映射 `deepseek-account → deepseek-official`（持有注入凭据的远端路由），其余 provider（`deepseek-official`、第三方 `llm-pi-ai` id）原样保留，同时保留 `model` 与 `reasoningEffort`；
+- 备份与幂等：原远端 `agent-default-model` 的 `config`（无则 `null`）记录在远端 `run/model-providers.json` 的 `defaultModel` 字段，与第三方 provider 的 `injected` 一起原子更新；内容未变化时不写文件、不触发运行时重启；切回 `remote-native` 时恢复原远端行（原来没有则删除该行），状态清空即删除状态文件；
+- `remote-native` 不注入默认模型（远端自行管理）。
+
+**模式对照（本次扩展后）**：
+
+| 内容 | `remote-native` | `local-env` | `local-proxy`（默认） |
+|---|---|---|---|
+| DeepSeek API Key | 远端自有 | 本机 ref/env/.env → 进程环境 | 本机代理注入 `x-api-key` |
+| DeepSeek 账号登录 | 不支持（远端 loopback 回调经隧道不可达） | 不支持（token 不落远端） | **支持**：本机代理注入 `x-dsh-auth-token` |
+| 第三方 provider（`llm-pi-ai`） | 远端自有 | 配置注入 + key 走启动环境 | 配置改写 baseURL + 代理注入 key |
+| 本地默认模型（`agent-default-model`） | 不干预（恢复远端原值） | 镜像到远端 | 镜像到远端（账号路由 → `deepseek-official`） |
+
+**限制**：
+
+- 账号 token 无刷新机制：失效/被拒后远端模型调用 401，需本地重新登录；本地登出后代理无可用凭据；
+- 账号 `/models` 中若出现内置目录之外的新模型，远端不可见（远端走内置目录）；
+- `local-proxy` 依赖本机 DSH 保持运行，断开隧道即不可用（沿用既有约束）；
+- 本地 `DEEPSEEK_BASE_URL` 指向非 `https://api.deepseek.com` 的自定义上游时账号 token 不可用（代理 502 `accountOrigin`；API Key 不受此限制）。
+
+**代码与测试映射**：
+
+- 宿主：`src/host/credential/local-credentials.ts`（账号/API Key 解析与偏好）、`src/host/credential/proxy.ts`（账号头注入、源站校验、`inferenceOrigin`/`dshVersion` 构造参数）、`src/host/model-providers.ts`（`readLocalDefaultModel`、`remoteDefaultModelProvider`、默认模型镜像/还原）、`src/host/service.ts`（凭据状态/连接日志/门槛、代理构造、默认模型同步传参）、`src/shared/types.ts`（`CredentialStatus.kind` 增加 `'account'`）；
+- 客户端：`src/client/WorkspacesView.tsx`（账号警告仅 `local-env` 显示）与中英文 locale（凭据提示、不可用/账号来源文案）；
+- 测试：`test/model-providers.test.mjs` 新增 4 组用例——`readLocalDefaultModel` 合并、默认模型镜像/还原、`resolveLocalDeepSeekCredential` 账号回退/偏好/防护、`LocalCredentialProxy` 账号头注入与源站校验。
 
 ### 4.7 WSL 远端（`wsl.exe` 传输，v0.1 实验性）
 
@@ -382,7 +436,7 @@ window.dshDesktop?.windows?.list(): Promise<Array<{ windowId: string; key: strin
 
 ### 5.4 反向通道（凭据代理与可选状态胶囊）
 
-- `local-proxy` 凭据模式（主机「配置...」可选，见 4.6 / 6.5）需要一条 SSH 反向隧道：远端运行时把模型请求发到远端回环上的反向代理端口 → 经 SSH 反向转发回本机代理 → 本机代理注入真实 key 并按供应商路由到上游（与 `dsh-remote-explorer` 的 `/r/<provider>` 路径路由同构）。真实 key 不出本机；远端只拿到占位 token 与重定向后的 baseURL。当前实现：远端启动时注入占位 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL=http://127.0.0.1:<反向端口>/deepseek`，反向隧道端口与占位 token 记录于远端 `run/remote.json`（0600）；本机代理按本地 DSH 凭据解析顺序（`.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`）实时读取 DeepSeek API Key 并转发到本地 `DEEPSEEK_BASE_URL`（默认官方端点）；本地凭据配置不支持 DeepSeek 账号登录。
+- `local-proxy` 凭据模式（主机「配置...」可选，见 4.6 / 6.5）需要一条 SSH 反向隧道：远端运行时把模型请求发到远端回环上的反向代理端口 → 经 SSH 反向转发回本机代理 → 本机代理注入真实凭据并按供应商路由到上游（与 `dsh-remote-explorer` 的 `/r/<provider>` 路径路由同构）。真实凭据不出本机；远端只拿到占位 token 与重定向后的 baseURL。当前实现：远端启动时注入占位 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL=http://127.0.0.1:<反向端口>/deepseek`，反向隧道端口与占位 token 记录于远端 `run/remote.json`（0600）；本机代理按本地 DSH 凭据解析顺序（`.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`）实时读取 DeepSeek API Key，无 API Key 时回退到本地 DeepSeek 账号登录记录（`deepseek-account-platform/default`，以 `x-dsh-auth-token` + `x-client-platform`/`x-client-version` 发往 `https://api.deepseek.com` 源站），并跟随本地默认模型路由选择（`deepseek-account` 优先账号 token），转发到本地 `DEEPSEEK_BASE_URL`（默认官方端点）。账号 token 注入、默认模型镜像与限制细节见 4.6.1。
 - 反向端口与占位 token 每台机器固定，写入托管根 `run/`（`0600`），仅回环可达。`local-proxy` 模式启用时本地宿主必须保持运行（隧道断开后远端模型调用失败，重连即恢复）。
 - 非凭据模式下 v1 不建立任何反向端口：插件管理与远端 API 调用都走正向隧道；「返回/停止」在桌面端属于本地标题栏（浮层或原生独立窗口，见 5.2）。
 - 可选的「远端状态胶囊」（v1.1）：往远端托管 profile 安装一个轻量伴随包（类似 `dsh-remote-explorer` 的 handoff bundle），远端页面经反向管理通道显示「返回本地管理页 / 关闭 / 停止」胶囊。
@@ -487,7 +541,7 @@ flowchart TD
 | 窗口 | 窗口单例粒度 | 每台机器一个窗口（默认，窗口内切换工作区）/ 每个工作区一个窗口（预留，窗口实例键由 `machineId` 扩展为 `workspaceId`） |
 | 界面 | 浏览器模式多窗口提醒 | 开（默认） |
 
-- 主机凭据来源（`local-env` 默认 / `remote-native` / `local-proxy`）按主机在「配置...」弹窗中选择；`local-env` / `local-proxy` 的密钥来源跟随本地 DSH 凭据解析顺序（本地 `.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`），仅支持 API Key、不支持 DeepSeek 账号登录，界面只显示供应商名与是否可用，不回显密钥。
+- 主机凭据来源（`local-proxy` 默认 / `remote-native` / `local-env`）按主机在「配置...」弹窗中选择；`local-env` / `local-proxy` 的密钥来源跟随本地 DSH 凭据解析顺序（本地 `.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`），`local-proxy` 还支持本地 DeepSeek 账号登录 token（不落远端），`local-env` 仅支持 API Key；界面只显示供应商名与是否可用，不回显密钥。
 - 设置页中尚未实现的模式可见但禁用，并标注计划阶段（如运行时安装策略 `upload` 待后续版本）。
 - 设置项变更立即作用于后续操作；涉及运行时启动参数（凭据来源、`remoteRoot`、profile、agent 根）的变更在下次连接/重启远端运行时时生效，界面标注「下次连接生效」。
 
@@ -759,7 +813,7 @@ Plan {
 | 远端暴露面 | 远端 DSH 只绑 `127.0.0.1`；隧道本地只绑 `127.0.0.1`；`--trusted-host` 只填本机隧道精确 authority；不使用 `0.0.0.0` |
 | 令牌 | 远端 launch token 只存在远端 `run/remote.json`（`0600`）与本地宿主内存/本地 `run` 缓存（`0600`）；不进日志、不进 Plan、不出现在列表接口 |
 | 密钥同步 | secrets 文件与敏感配置字段默认剔除且不可被批量夹带；清单无法解除内置拒绝；`local-env` / `local-proxy` 需用户在设置页显式选择并提示；配置同步只写托管 home，不触碰远端原生 `~/.dsh` |
-| 模型凭据代理（`local-proxy`） | 真实 key 只存在于本机进程/本机凭据文件；远端只有占位 token 与重定向后的 baseURL；反向端口仅远端回环可达并写入 `0600` 文件；断开隧道后远端无法调用模型而不是降级为直连 |
+| 模型凭据代理（`local-proxy`） | 真实凭据（API Key 或 DeepSeek 账号 token）只存在于本机进程/本机凭据文件；远端只有占位 token 与重定向后的 baseURL；账号 token 仅发往官方 `https://api.deepseek.com` 源站；反向端口仅远端回环可达并写入 `0600` 文件；本地登出/失效即无法调用；断开隧道后远端无法调用模型而不是降级为直连 |
 | 远端隔离 | 托管运行时设置独立 `DSH_HOME` 与 `DSH_AGENTS_HOME`，默认不读取远端原生 `~/.dsh`、`~/.agents`；不在远端系统目录安装任何东西；完全卸载 = 删除 `~/.dsh-remote-workspace/` |
 | 安装包 | Plan 展示来源与版本；只安装 bundle 声明合法的包；`approvedBuilds` 必须经用户确认；上传 tgz 检查体积与内容；本插件自身不批量同步 |
 | Agent 工具 / slash 命令 | 与本地页面共用服务与校验；写工具受 DSH 原生工具审批门槛约束，审批拒绝或沙箱权限不足直接失败、不降级执行；参数不接受密钥/密码/token |
@@ -958,7 +1012,7 @@ flowchart TD
 
 ## 13. 测试策略
 
-- **单元测试**：`~/.ssh/config` 解析；spec 解析与 `pnpm pack` 上传物校验；Plan 生成与指纹失效（`fill`/`mirror`、默认保留远端、`mirror` 卸载清单必须显式勾选）；YAML patch 抽取/合并（保留 `!!js`、注释、last-wins 语义、幂等）；排除/敏感规则匹配；基线冲突矩阵逐格测试（默认保留远端）；路径映射（本地 profile → 远端托管 profile、home 级）；SQLite 识别 / 快照摘要基线 / 失败跳过 / sidecar 清理顺序；设置 schema 默认值与校验；token URL 解析与 run 文件读写；状态机转换表；错误码到用户文案。
+- **单元测试**：`~/.ssh/config` 解析；spec 解析与 `pnpm pack` 上传物校验；Plan 生成与指纹失效（`fill`/`mirror`、默认保留远端、`mirror` 卸载清单必须显式勾选）；YAML patch 抽取/合并（保留 `!!js`、注释、last-wins 语义、幂等）；排除/敏感规则匹配；基线冲突矩阵逐格测试（默认保留远端）；路径映射（本地 profile → 远端托管 profile、home 级）；SQLite 识别 / 快照摘要基线 / 失败跳过 / sidecar 清理顺序；设置 schema 默认值与校验；token URL 解析与 run 文件读写；状态机转换表；错误码到用户文案；本地凭据解析（API Key / DeepSeek 账号 grant 回退与路由偏好、mock/loopback 防护）；`local-proxy` 账号 token 注入与源站校验；默认模型镜像、通道路由映射与还原。
 - **集成测试**：本地 sshd 回环或 Linux 容器作为远端，安装真实 DSH 0.3 运行时；覆盖：隔离托管根初始化（并断言远端 `~/.dsh` 前后无变化）、模板 profile 初始化、启动/复用/停止/旧版本清理、隧道 HTTP+WS、token 换 Cookie、`pluginManager` 调用、安装 registry 包与上传 tgz、构建审批、需要重启、配置合并（冲突默认保留远端）、数据同步与自动回滚、SQLite 活跃 WAL 快照与替换、备份恢复、`local-proxy` 模型请求经反向隧道到达本机假上游、并发操作串行化。
 - **安全测试**：本地 API 未鉴权/跨源请求被拒；主机密钥不匹配中止；日志与操作记录不出现 token/密码/密钥字段；secrets 文件与敏感配置字段不会出现在任何 Plan 的写入列表；运行时不监听非回环地址；`local-proxy` 模式下远端拿不到真实 key；agent 写工具未经审批不会执行。
 - **UI 测试**：React 组件测试（列表状态矩阵、预览对话框、冲突逐项决策、设置页选项与禁用态、错误态、窗口单例注册表与打开方式解析）；桌面/浏览器手工或 Playwright 验证桌面浮层多标签（各自独立 webview/partition、切换不重载、关闭单端不影响其他端）、看门狗、跨机器隔离、返回/停止、系统浏览器窗口打开；`app-window` 分支用 mock 的 `dshDesktop.windows` 做能力门禁与回归；slash 命令与工具输出 snapshot。
@@ -972,7 +1026,7 @@ flowchart TD
 | R2 | 远端 pnpm 构建脚本审批（pnpm 11 `ERR_PNPM_IGNORED_BUILDS`） | 安装失败 | 透传 `approvedBuilds` 审批流程；错误分类为 `BUILD_APPROVAL_REQUIRED` |
 | R3 | `link:`/`file:` 本地插件可能未构建产物 | 远端不可用 | Plan 阶段检查 `lib/`/入口文件；预览提示先在本地构建；上传物只允许已构建包 |
 | R4 | 浏览器模式同主机名多端口 Cookie 互相影响 | 多远端窗口并行登录不稳定 | 桌面端用独立 webview partition；浏览器端提示并发数量限制（DSH 保留最近 16 个 authority） |
-| R5 | 远端托管 home 完全隔离后，`remote-native` 模式不含远端用户原生 `~/.dsh` 的凭据与技能 | 首次打开远端窗口时模型不可用/看不到技能 | 默认使用 `local-env` 注入本地密钥；设置页提供 `local-env`、`local-proxy`、`remote-native` 选项；提供「复用远端 `~/.agents` 技能目录」开关；连接向导提示凭据配置入口 |
+| R5 | 远端托管 home 完全隔离后，`remote-native` 模式不含远端用户原生 `~/.dsh` 的凭据与技能 | 首次打开远端窗口时模型不可用/看不到技能 | 默认使用 `local-proxy` 代理本地凭据（API Key 或 DeepSeek 账号 token）；设置页提供 `local-proxy`、`local-env`、`remote-native` 选项；提供「复用远端 `~/.agents` 技能目录」开关；连接向导提示凭据配置入口 |
 | R6 | 插件配置含本机专属路径、端口、密钥（如 `dsh-email` 配置含密码、沙箱路径） | 同步后远端行为异常或泄密 | 只同步插件自有 patch 条目；敏感字段扫描剔除；预览标红路径/端口；不自动重写路径（后续可做按字段改写规则） |
 | R7 | SQLite 活跃 WAL / 独占锁 / 加密库导致快照失败或远端 sidecar 残留损坏数据 | 远端数据损坏或该文件未同步 | `VACUUM INTO` 快照 + 失败即跳过不退化；同步前停运行时；替换后清理旧 `-wal/-shm`；替换前完整备份，恢复时三者一并写回；设置页可关闭 SQLite 导出（关闭即跳过并提示） |
 | R8 | 远端 DSH 版本与插件 peer 范围不兼容 | 装了跑不起来 | 运行时与本地同版本；`pluginManager` 加载失败诊断在远端运行态清单里展示，并提供卸载/回滚 |
@@ -985,7 +1039,7 @@ flowchart TD
 **已确认决策（v0.2 评审）**：
 
 1. 远端隔离模型：参考 VS Code Server，托管根 `~/.dsh-remote-workspace/` 自包含（运行时 + 独立 `DSH_HOME` + 独立 agents 根），不读写远端原生 `~/.dsh`（4.1 / 4.2）。
-2. 模型凭据来源：提供 `local-env`（默认）/ `remote-native` / `local-proxy` 三个选项（4.6 / 6.5）。
+2. 模型凭据来源：提供 `local-proxy`（默认）/ `local-env` / `remote-native` 三个选项（4.6 / 6.5）。
 3. 同步冲突默认**保留远端**，提供本地覆盖与逐项决定（8.4）。
 4. 批量同步默认保留远端多余插件，提供「与本地一致」模式并在预览中显式勾选卸载（6.3，D10）。
 5. v1 提供 agent 工具与 `/remote-workspace` slash 命令（7.6）。

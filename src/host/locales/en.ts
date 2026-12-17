@@ -181,15 +181,19 @@ export const en: Record<keyof typeof zh, string> = {
   'proxyTunnel.error.failed': 'Cannot establish reverse tunnel to the local network: {message}',
 
   'credential.error.missingLocal':
-    'No usable DeepSeek API key found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs, or $DSH_HOME/.env) and no proxyable third-party model provider (llm-pi-ai); account sign-in is not supported for credential config — configure an API key or switch credential source',
+    'No usable DeepSeek credential found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs / $DSH_HOME/.env, or local DeepSeek account sign-in) and no proxyable third-party model provider (llm-pi-ai); configure an API key, sign in to DeepSeek, or switch credential source',
   'credential.error.proxyNotReady': 'The credential proxy is not ready; cannot restart the remote runtime in local-proxy mode',
   'credential.source.credentials-file': '.credentials.yaml',
   'credential.source.env': 'DEEPSEEK_API_KEY environment variable',
   'credential.source.dotenv': '$DSH_HOME/.env',
+  'credential.source.account': 'DeepSeek account sign-in (local .credentials.yaml)',
   'model.log.proxied': 'Third-party models: {count} provider(s) exposed to the remote through the local credential proxy ({providers})',
   'model.log.injected': 'Third-party models: injected {count} provider config(s) into the remote profile ({providers}); keys are passed only via the launch environment',
   'model.log.restored': 'Third-party models: restored the remote profile\'s own model provider configuration',
   'model.log.skipped': 'Third-party models: skipped {count} provider(s) without baseURL that cannot be proxied ({providers})',
+  'model.log.defaultModel': 'Default model: synced to {provider}/{model}{effort}',
+  'model.log.effortSuffix': ' (reasoning effort {effort})',
+  'model.log.defaultModelRestored': 'Default model: restored the remote profile\'s own selection',
   'credentialProxy.error.startFailed': 'Failed to start local credential proxy: {message}',
   'credentialProxy.error.unknownPath': 'Unknown proxy path: {path}',
   'credentialProxy.error.badProviderPath': 'Invalid third-party model proxy path',
@@ -198,7 +202,9 @@ export const en: Record<keyof typeof zh, string> = {
   'credentialProxy.error.noProviderCredential': 'No local credential found for third-party model provider {provider} ({ref})',
   'credentialProxy.error.upstreamUrl': 'Cannot resolve upstream URL: {url}',
   'credentialProxy.error.noCredential':
-    'No usable DeepSeek API key found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs, or $DSH_HOME/.env); DeepSeek account sign-in is not supported',
+    'No usable DeepSeek credential found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs / $DSH_HOME/.env, or local DeepSeek account sign-in)',
+  'credentialProxy.error.accountOrigin':
+    'DeepSeek account tokens are only valid for the official inference origin (https://api.deepseek.com); current upstream: {url}',
   'credentialProxy.error.upstreamFailed': 'Credential proxy upstream request failed: {message}',
   'credentialProxy.error.reverseFailed': 'Cannot establish the reverse forward for the credential proxy: {message}',
 

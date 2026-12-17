@@ -12,6 +12,7 @@ import type {
   RemoteWorkspaceInfo,
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
+import { DEFAULT_CREDENTIAL_MODE } from '../shared/types'
 import { useI18n, type I18nKey } from './i18n'
 
 const STATE_KEY: Record<MachineState, I18nKey> = {
@@ -169,7 +170,7 @@ function MachineOptionsFields(props: {
           </>
         )}
         <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[value.credentialMode])}</span>
-        {value.credentialMode !== 'remote-native' && (
+        {value.credentialMode === 'local-env' && (
           <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
             {t('settings.credentials.accountUnsupported')}
           </span>
@@ -206,7 +207,7 @@ function AddMachineForm(props: {
     installNetwork: 'direct',
     npmRegistry: '',
     nodeMirror: '',
-    credentialMode: 'local-env',
+    credentialMode: DEFAULT_CREDENTIAL_MODE,
   })
   const [error, setError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
@@ -234,7 +235,7 @@ function AddMachineForm(props: {
       setUser('')
       setIdentityFile('')
       setPassword('')
-      setOptions({ installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: 'local-env' })
+      setOptions({ installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: DEFAULT_CREDENTIAL_MODE })
       props.onToast(t('addMachine.added'))
       props.onCancel?.()
     } catch (reason) {

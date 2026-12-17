@@ -179,15 +179,19 @@ export const zh = {
   'proxyTunnel.error.failed': '无法建立到本地网络的反向隧道：{message}',
 
   'credential.error.missingLocal':
-    '本机未找到可用的 DeepSeek API Key（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs 或 $DSH_HOME/.env），也没有可代理的第三方模型提供商（llm-pi-ai）；凭据配置不支持 DeepSeek 账号登录，请配置 API Key 或切换凭据来源',
+    '本机未找到可用的 DeepSeek 凭据（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs / $DSH_HOME/.env，或本地 DeepSeek 账号登录），也没有可代理的第三方模型提供商（llm-pi-ai）；请配置 API Key、登录 DeepSeek 账号或切换凭据来源',
   'credential.error.proxyNotReady': '凭据代理未就绪，无法以 local-proxy 模式重启远端运行时',
   'credential.source.credentials-file': '.credentials.yaml',
   'credential.source.env': '环境变量 DEEPSEEK_API_KEY',
   'credential.source.dotenv': '$DSH_HOME/.env',
+  'credential.source.account': 'DeepSeek 账号登录（本地 .credentials.yaml）',
   'model.log.proxied': '第三方模型：{count} 个提供商已通过本地凭据代理接入远端（{providers}）',
   'model.log.injected': '第三方模型：已把 {count} 个提供商配置注入远端 profile（{providers}），密钥仅随启动环境变量传入',
   'model.log.restored': '第三方模型：已恢复远端 profile 原有的模型提供商配置',
   'model.log.skipped': '第三方模型：{count} 个提供商缺少 baseURL，无法代理，已跳过（{providers}）',
+  'model.log.defaultModel': '默认模型：已同步为 {provider}/{model}{effort}',
+  'model.log.effortSuffix': '（推理强度 {effort}）',
+  'model.log.defaultModelRestored': '默认模型：已恢复远端 profile 原有的选择',
   'credentialProxy.error.startFailed': '本地凭据代理启动失败：{message}',
   'credentialProxy.error.unknownPath': '未知代理路径：{path}',
   'credentialProxy.error.badProviderPath': '第三方模型代理路径无效',
@@ -196,7 +200,9 @@ export const zh = {
   'credentialProxy.error.noProviderCredential': '本机未找到第三方模型提供商 {provider} 的凭据（{ref}）',
   'credentialProxy.error.upstreamUrl': '无法解析上游地址：{url}',
   'credentialProxy.error.noCredential':
-    '本机未找到可用的 DeepSeek API Key（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs 或 $DSH_HOME/.env）；不支持 DeepSeek 账号登录',
+    '本机未找到可用的 DeepSeek 凭据（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs / $DSH_HOME/.env，或本地 DeepSeek 账号登录）',
+  'credentialProxy.error.accountOrigin':
+    'DeepSeek 账号 token 只能用于官方推理地址（https://api.deepseek.com），当前上游地址：{url}',
   'credentialProxy.error.upstreamFailed': '凭据代理上游请求失败：{message}',
   'credentialProxy.error.reverseFailed': '无法建立凭据代理的反向转发：{message}',
 

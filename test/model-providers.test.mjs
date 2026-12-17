@@ -6,12 +6,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseDocument } from 'yaml'
 
-import { resolveLocalCredentialValue } from '../lib/host/credential/local-credentials.js'
+import {
+  resolveLocalCredentialValue,
+  resolveLocalDeepSeekAccount,
+  resolveLocalDeepSeekCredential,
+} from '../lib/host/credential/local-credentials.js'
 import { LocalCredentialProxy } from '../lib/host/credential/proxy.js'
 import { createTranslator } from '../lib/host/i18n.js'
 import {
   localEnvProviderEnv,
   proxyProviderEnv,
+  readLocalDefaultModel,
   readLocalModelProviders,
   syncRemoteModelProviders,
 } from '../lib/host/model-providers.js'
@@ -328,6 +333,308 @@ test('syncRemoteModelProviders injects, proxies, is idempotent and restores remo
   assert.equal(restored[1].config.providers.gw.apiKeyEnv, 'REMOTE_GW_KEY')
   assert.equal(restored[1].config.providers['remote-only'].baseURL, 'https://remote-only.example/v1')
   assert.equal(transport.files.has(statePath), false)
+})
+
+test('readLocalDefaultModel prefers the home deployment row and tolerates missing files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-default-model-'))
+  try {
+    const profilePatch = join(root, 'profile.yml')
+    const homePatch = join(root, 'home.yml')
+    await writeFile(
+      profilePatch,
+      `- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoningEffort: high
+`,
+    )
+    assert.deepEqual(readLocalDefaultModel(profilePatch), {
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      reasoningEffort: 'high',
+    })
+    await writeFile(
+      homePatch,
+      `- id: agent-default-model
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: max
+`,
+    )
+    assert.deepEqual(readLocalDefaultModel(profilePatch, homePatch), {
+      provider: 'deepseek-account',
+      model: 'deepseek-flash',
+      reasoningEffort: 'max',
+    })
+    assert.deepEqual(readLocalDefaultModel('/nonexistent/profile.yml', '/nonexistent/home.yml'), undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('syncRemoteModelProviders mirrors the local default model with account-route mapping and restores it', async () => {
+  const paths = makePaths('/remote/root')
+  const patchPath = '/remote/root/home/profiles/remote/cordis.patch.yml'
+  const statePath = '/remote/root/run/model-providers.json'
+  const transport = new FakeTransport('ssh')
+  const localDefault = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'max' }
+  const logs = []
+  const log = (line) => logs.push(line)
+
+  // 1) Fresh injection: provider mapped to the credential-holding remote route.
+  let result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'local-proxy',
+    providers: [],
+    defaultModel: localDefault,
+    // no providers; proxyOrigin is not needed for the default model row
+    log,
+    t: en,
+  })
+  assert.equal(result.changed, true)
+  let doc = parseYaml(transport.files.get(patchPath))
+  assert.equal(doc.length, 1)
+  assert.equal(doc[0].id, 'agent-default-model')
+  assert.deepEqual(doc[0].config, {
+    provider: 'deepseek-official',
+    model: 'deepseek-flash',
+    reasoningEffort: 'max',
+  })
+  assert.deepEqual(JSON.parse(transport.files.get(statePath)), {
+    injected: {},
+    defaultModel: { config: null },
+  })
+  assert.match(logs.join('\n'), /Default model: synced to deepseek-official\/deepseek-flash \(reasoning effort max\)/)
+
+  // 2) Idempotent second sync.
+  const writesBefore = transport.writes.length
+  logs.length = 0
+  result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'local-proxy',
+    providers: [],
+    defaultModel: localDefault,
+    log,
+    t: en,
+  })
+  assert.equal(result.changed, false)
+  assert.equal(transport.writes.length, writesBefore)
+
+  // 3) remote-native restores the remote's own state (no row before injection).
+  logs.length = 0
+  result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'remote-native',
+    providers: [],
+    defaultModel: localDefault,
+    log,
+    t: en,
+  })
+  assert.equal(result.changed, true)
+  doc = parseYaml(transport.files.get(patchPath))
+  assert.deepEqual(doc, [])
+  assert.equal(transport.files.has(statePath), false)
+  assert.match(logs.join('\n'), /Default model: restored/)
+
+  // 4) A remote profile with its own selection is preserved and restored afterwards.
+  const remoteOwn = `- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-v4-pro
+`
+  transport.files.set(patchPath, remoteOwn)
+  result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'local-proxy',
+    providers: [],
+    defaultModel: localDefault,
+    log: () => {},
+    t: en,
+  })
+  assert.equal(result.changed, true)
+  doc = parseYaml(transport.files.get(patchPath))
+  assert.equal(doc[0].config.model, 'deepseek-flash')
+  assert.deepEqual(JSON.parse(transport.files.get(statePath)).defaultModel, {
+    config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+  })
+  result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'remote-native',
+    providers: [],
+    log: () => {},
+    t: en,
+  })
+  assert.equal(result.changed, true)
+  doc = parseYaml(transport.files.get(patchPath))
+  assert.deepEqual(doc[0].config, { provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+})
+
+test('resolveLocalDeepSeekCredential falls back to the local account sign-in and honors preference', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-account-cred-'))
+  const localHome = join(root, 'home')
+  try {
+    await mkdir(localHome, { recursive: true })
+    assert.equal(resolveLocalDeepSeekAccount(localHome), undefined)
+    assert.equal(resolveLocalDeepSeekCredential(localHome), undefined)
+
+    // Account-only sign-in (matching the local DSH desktop credentials file).
+    await writeFile(
+      join(localHome, '.credentials.yaml'),
+      `version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: dsh-account-token
+      issuer: https://platform.deepseek.com
+`,
+    )
+    assert.deepEqual(resolveLocalDeepSeekAccount(localHome), {
+      token: 'dsh-account-token',
+      issuer: 'https://platform.deepseek.com',
+    })
+    assert.deepEqual(resolveLocalDeepSeekCredential(localHome, { clientVersion: '0.3.0-rc.3' }), {
+      kind: 'account',
+      headers: {
+        'x-dsh-auth-token': 'dsh-account-token',
+        'x-client-platform': 'web',
+        'x-client-version': '0.3.0-rc.3',
+      },
+      source: 'account',
+    })
+
+    // With both stored, the preferred kind wins and the other is the fallback.
+    await writeFile(
+      join(localHome, '.credentials.yaml'),
+      `version: 1
+refs:
+  DEEPSEEK_API_KEY: sk-real-key
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: dsh-account-token
+      issuer: https://platform.deepseek.com
+`,
+    )
+    assert.equal(resolveLocalDeepSeekCredential(localHome).kind, 'api-key')
+    assert.deepEqual(resolveLocalDeepSeekCredential(localHome).headers, { 'x-api-key': 'sk-real-key' })
+    assert.equal(resolveLocalDeepSeekCredential(localHome, { prefer: 'account' }).kind, 'account')
+
+    // Mock tokens and loopback issuers never reach the production inference origin.
+    await writeFile(
+      join(localHome, '.credentials.yaml'),
+      `version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: dsh_mock_token
+      issuer: https://platform.deepseek.com
+`,
+    )
+    assert.equal(resolveLocalDeepSeekAccount(localHome), undefined)
+    await writeFile(
+      join(localHome, '.credentials.yaml'),
+      `version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: dsh-account-token
+      issuer: http://localhost:8080
+`,
+    )
+    assert.equal(resolveLocalDeepSeekAccount(localHome), undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('LocalCredentialProxy injects the DeepSeek account token, client identity headers and respects the local route', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-account-proxy-'))
+  const localHome = join(root, 'local-home')
+  const profileDir = join(root, 'profile')
+  const seen = []
+  const upstream = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      seen.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+    })
+  })
+  let proxy
+  let otherProxy
+  try {
+    await mkdir(localHome, { recursive: true })
+    await mkdir(profileDir, { recursive: true })
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+    const upstreamBase = `http://127.0.0.1:${upstream.address().port}`
+    await writeFile(
+      join(localHome, '.credentials.yaml'),
+      `version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: dsh-account-token
+      issuer: https://platform.deepseek.com
+`,
+    )
+    await writeFile(join(localHome, '.env'), `DEEPSEEK_BASE_URL=${upstreamBase}/anthropic\n`)
+    // Local default model uses the account route: the account token should win over the fallback.
+    await writeFile(
+      join(profileDir, 'cordis.patch.yml'),
+      `- id: agent-default-model
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: max
+`,
+    )
+    proxy = new LocalCredentialProxy(localHome, en, profileDir, {
+      dshVersion: '0.3.0-rc.3',
+      inferenceOrigin: upstreamBase,
+    })
+    await proxy.start()
+    let response = await httpJsonRequest(proxy.port, '/deepseek/v1/messages', {
+      method: 'POST',
+      headers: {
+        'x-api-key': 'drw-placeholder',
+        'x-dsh-auth-token': 'drw-should-be-stripped',
+        'x-client-platform': 'desktop-win',
+        'x-client-version': '0.0.1',
+        'content-type': 'application/json',
+      },
+      body: '{"model":"deepseek-flash"}',
+    })
+    assert.equal(response.status, 200)
+    let last = seen.at(-1)
+    assert.equal(last.url, '/anthropic/v1/messages')
+    assert.equal(last.headers['x-dsh-auth-token'], 'dsh-account-token')
+    assert.equal(last.headers['x-client-platform'], 'web')
+    assert.equal(last.headers['x-client-version'], '0.3.0-rc.3')
+    assert.equal(last.headers['x-api-key'], undefined)
+    assert.equal(last.body, '{"model":"deepseek-flash"}')
+
+    // Account tokens never go to a non-official origin: default inferenceOrigin rejects the loopback upstream.
+    otherProxy = new LocalCredentialProxy(localHome, en, profileDir, { dshVersion: '0.3.0-rc.3' })
+    await otherProxy.start()
+    response = await httpJsonRequest(otherProxy.port, '/deepseek/v1/messages', { method: 'POST' })
+    assert.equal(response.status, 502)
+    assert.match(response.json.error.message, /DeepSeek account tokens are only valid/)
+    assert.equal(response.text.includes('dsh-account-token'), false)
+  } finally {
+    if (proxy !== undefined) await proxy.close()
+    if (otherProxy !== undefined) await otherProxy.close()
+    upstream.closeAllConnections?.()
+    await new Promise((resolve) => upstream.close(() => resolve()))
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 function httpJsonRequest(port, path, options = {}) {

@@ -215,20 +215,20 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.credentials.title': 'Model Credentials',
   'settings.credentials.source': 'Credential source',
   'settings.credentials.remoteNative': 'Remote managed credentials',
-  'settings.credentials.localEnv': 'Local environment variable injection (default)',
-  'settings.credentials.localProxy': 'Local credential proxy (real key stays local)',
+  'settings.credentials.localEnv': 'Local environment variable injection',
+  'settings.credentials.localProxy': 'Local credential proxy (default, real credential stays local)',
   'settings.credentials.hint.remoteNative':
     'Use the remote managed home\'s own credentials: configure them under Models in the remote window, or inject remote-side environment variables at launch; local keys are never sent to the remote.',
   'settings.credentials.hint.localEnv':
-    'Inject this machine\'s model credential environment variables into the remote runtime launch (DeepSeek API key and keys referenced by locally configured third-party model providers; process env only, not written to disk), and inject local third-party provider (llm-pi-ai) configs into the remote profile; API key only (.credentials.yaml refs → environment variables → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
+    'Inject this machine\'s model credential environment variables into the remote runtime launch (DeepSeek API key and keys referenced by locally configured third-party model providers; process env only, not written to disk), and inject local third-party provider (llm-pi-ai) configs plus the local default model selection into the remote profile; API key only (.credentials.yaml refs → environment variables → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
   'settings.credentials.hint.localProxy':
-    'A reverse tunnel forwards remote model requests back to the local credential proxy: DeepSeek requests get the real API key injected from local credentials, while locally configured third-party model providers (llm-pi-ai, with a baseURL) are forwarded through the proxy with real keys injected for their protocol; the real key never leaves this machine and the remote only keeps placeholder credentials plus rewritten baseURLs; API key only, account sign-in is not supported; requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
+    'A reverse tunnel forwards remote model requests back to the local credential proxy: DeepSeek requests get the real API key or DeepSeek account token injected from local credentials (following the local default model route, falling back to the local account sign-in when no API key is stored), while locally configured third-party model providers (llm-pi-ai, with a baseURL) are forwarded through the proxy with real keys injected for their protocol; real credentials never leave this machine and the remote only keeps placeholder credentials plus rewritten baseURLs; the local default model selection is also synced into the remote profile (the account route maps to deepseek-official); requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
   'settings.credentials.accountUnsupported':
-    'Note: local credential configuration does not support DeepSeek account sign-in; use an API key (DEEPSEEK_API_KEY or local .credentials.yaml refs).',
+    'Note: local environment variable injection supports API keys only and not DeepSeek account sign-in; choose "Local credential proxy" to use account sign-in.',
   'settings.credentials.statusLoading': 'Checking local credential…',
   'settings.credentials.available': '{provider} local credential: available (source: {source})',
   'settings.credentials.unavailable':
-    '{provider} local credential: unavailable (no API key found; account sign-in is not supported — set DEEPSEEK_API_KEY or configure local .credentials.yaml)',
+    '{provider} local credential: unavailable (no DEEPSEEK_API_KEY found and no local DeepSeek account sign-in; set an API key, sign in, or check local .credentials.yaml)',
   'settings.credentials.deepseekMissingWithProviders':
     'DeepSeek local credential: unavailable (configured third-party model providers will still be proxied/injected)',
   'settings.credentials.modelProviders':

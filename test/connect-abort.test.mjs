@@ -105,6 +105,7 @@ test('abortConnect rejects unknown machines and returns false when no connect is
     const service = new RemoteWorkspaceService(ctx)
     assert.throws(() => service.abortConnect('missing', en), /Machine not found/)
     const created = service.addManualMachine({ host: '10.0.0.9', port: 22, user: 'alice' }, en)
+    assert.equal(created.credentialMode, 'local-proxy', 'local-proxy is the default credential source')
     assert.equal(service.abortConnect(created.id, en), false)
   } finally {
     await rm(root, { recursive: true, force: true })

@@ -1,8 +1,8 @@
 export type ConflictPolicy = 'keepRemote' | 'overwriteRemote'
 export type CredentialMode = 'remote-native' | 'local-env' | 'local-proxy'
 
-/** Default host credential source: inject local model credential env vars into the remote launch environment. */
-export const DEFAULT_CREDENTIAL_MODE: CredentialMode = 'local-env'
+/** Default host credential source: local credential proxy (real credentials never leave this machine). */
+export const DEFAULT_CREDENTIAL_MODE: CredentialMode = 'local-proxy'
 export type WindowMode = 'auto' | 'overlay' | 'external-browser'
 
 export type InstallNetwork = 'tunnel' | 'direct'
@@ -92,7 +92,7 @@ export interface RemoteWorkspaceInfo {
 export interface CredentialStatus {
   provider: string
   available: boolean
-  kind?: 'api-key'
+  kind?: 'api-key' | 'account'
   source?: string
   /** Locally configured third-party model provider ids (`llm-pi-ai`), proxied or injected by credential mode. */
   modelProviders?: string[]

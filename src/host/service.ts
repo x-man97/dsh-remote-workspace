@@ -40,8 +40,10 @@ import {
   isProxyableModelProvider,
   localEnvProviderEnv as buildLocalModelProviderEnv,
   proxyProviderEnv as buildProxyModelProviderEnv,
+  readLocalDefaultModel,
   readLocalModelProviders,
   syncRemoteModelProviders,
+  type LocalDefaultModel,
   type LocalModelProvider,
 } from './model-providers.js'
 import type { HostLocale, HostMessageKey, Translator } from './i18n.js'
@@ -115,6 +117,7 @@ const CREDENTIAL_SOURCE_KEYS: Record<DeepSeekCredentialSource, HostMessageKey> =
   'credentials-file': 'credential.source.credentials-file',
   env: 'credential.source.env',
   dotenv: 'credential.source.dotenv',
+  account: 'credential.source.account',
 }
 
 /** Deterministic per-machine placeholder credential; never a real secret. */
@@ -153,7 +156,7 @@ export class RemoteWorkspaceService {
   }
 
   getCredentialStatus(t: Translator): CredentialStatus {
-    const credential = resolveLocalDeepSeekCredential(this.paths.localHome)
+    const credential = resolveLocalDeepSeekCredential(this.paths.localHome, this.deepSeekPreference())
     const modelProviders = this.localModelProviders().map((provider) => provider.id)
     const providerInfo = modelProviders.length > 0 ? { modelProviders } : {}
     if (credential === undefined) return { provider: 'DeepSeek', available: false, ...providerInfo }
@@ -701,6 +704,19 @@ export class RemoteWorkspaceService {
     )
   }
 
+  /** Local default model selection (`agent-default-model`); profile patch overridden by the home patch. */
+  private localDefaultModel(): LocalDefaultModel | undefined {
+    return readLocalDefaultModel(
+      join(this.paths.profileDir, 'cordis.patch.yml'),
+      join(this.paths.localHome, 'cordis.patch.yml'),
+    )
+  }
+
+  /** Local DSH default route preference for the DeepSeek credential: `deepseek-account` prefers the account sign-in. */
+  private deepSeekPreference(): { prefer: 'account' | 'api-key' } {
+    return { prefer: this.localDefaultModel()?.provider === 'deepseek-account' ? 'account' : 'api-key' }
+  }
+
   private modelProviderEnv(
     mode: CredentialMode,
     machineId: string,
@@ -725,9 +741,11 @@ export class RemoteWorkspaceService {
       if (remoteCredentialPort === undefined) throw new Error(t('credential.error.proxyNotReady'))
       proxyOrigin = `http://127.0.0.1:${remoteCredentialPort}`
     }
+    const defaultModel = mode === 'remote-native' ? undefined : this.localDefaultModel()
     const result = await syncRemoteModelProviders(transport, paths, {
       mode,
       providers,
+      ...(defaultModel === undefined ? {} : { defaultModel }),
       ...(proxyOrigin === undefined ? {} : { proxyOrigin }),
       log,
       t,
@@ -928,12 +946,14 @@ export class RemoteWorkspaceService {
 
       if (machineCfg.credentialMode === 'local-proxy') {
         op?.step(stepCredential ?? '', 'running')
-        const resolved = resolveLocalDeepSeekCredential(this.paths.localHome)
+        const resolved = resolveLocalDeepSeekCredential(this.paths.localHome, this.deepSeekPreference())
         const proxyableProviders = localProviders.filter(isProxyableModelProvider)
         if (resolved === undefined && proxyableProviders.length === 0) {
           throw new ServiceError('NO_LOCAL_CREDENTIAL', t('credential.error.missingLocal'))
         }
-        credentialProxy = new LocalCredentialProxy(this.paths.localHome, t, this.paths.profileDir)
+        credentialProxy = new LocalCredentialProxy(this.paths.localHome, t, this.paths.profileDir, {
+          dshVersion: this.paths.dshVersion,
+        })
         await credentialProxy.start()
         credentialForward = new ReverseForward(transport, this.getPreferredCredentialPort(machineId), t)
         remoteCredentialPort = await credentialForward.start(credentialProxy.port)

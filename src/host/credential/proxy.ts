@@ -9,10 +9,12 @@ import {
   MODEL_PROVIDER_PROXY_PREFIX,
   modelProviderApiKeyRef,
   modelProviderBaseUrl,
+  readLocalDefaultModel,
   readLocalModelProviders,
   type LocalModelProvider,
 } from '../model-providers.js'
 import {
+  DEEPSEEK_INFERENCE_ORIGIN,
   resolveLocalCredentialValue,
   resolveLocalDeepSeekCredential,
   resolveLocalDeepSeekUpstream,
@@ -82,11 +84,14 @@ const DROP_RESPONSE_HEADERS = new Set([
 /**
  * Local credential proxy: receives the remote DSH's model requests through the SSH reverse
  * tunnel (path prefix `/deepseek`), replaces the remote placeholder credential with the local
- * machine's real DeepSeek credential, and forwards to the upstream Messages endpoint.
+ * machine's real DeepSeek credential (API key or account sign-in), and forwards to the
+ * upstream Messages endpoint.
  */
 export class LocalCredentialProxy {
   private server: http.Server | undefined
   private readonly sockets = new Set<Duplex>()
+  private readonly dshVersion: string | undefined
+  private readonly inferenceOrigin: string
   port = 0
   hits = 0
   lastPath = ''
@@ -97,7 +102,11 @@ export class LocalCredentialProxy {
     private readonly localHome: string,
     private readonly t: Translator,
     private readonly profileDir?: string,
-  ) {}
+    options: { dshVersion?: string; inferenceOrigin?: string } = {},
+  ) {
+    this.dshVersion = options.dshVersion
+    this.inferenceOrigin = options.inferenceOrigin ?? DEEPSEEK_INFERENCE_ORIGIN
+  }
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -166,13 +175,28 @@ export class LocalCredentialProxy {
       this.fail(res, 502, this.t('credentialProxy.error.upstreamUrl', { url: upstreamBase }))
       return
     }
-    const credential = resolveLocalDeepSeekCredential(this.localHome)
+    const preferAccount = this.preferAccountCredential()
+    const credential = resolveLocalDeepSeekCredential(this.localHome, {
+      ...(preferAccount ? { prefer: 'account' as const } : {}),
+      ...(this.dshVersion === undefined ? {} : { clientVersion: this.dshVersion }),
+    })
     if (credential === undefined) {
       this.fail(res, 502, this.t('credentialProxy.error.noCredential'))
       return
     }
+    if (credential.kind === 'account' && target.origin !== this.inferenceOrigin) {
+      this.fail(res, 502, this.t('credentialProxy.error.accountOrigin', { url: upstreamBase }))
+      return
+    }
     this.lastPath = suffix
     this.forward(req, res, target, credential.headers)
+  }
+
+  /** Follow the local DSH's default model route: `deepseek-account` prefers the account sign-in. */
+  private preferAccountCredential(): boolean {
+    if (this.profileDir === undefined) return false
+    const selection = readLocalDefaultModel(join(this.profileDir, 'cordis.patch.yml'), join(this.localHome, 'cordis.patch.yml'))
+    return selection?.provider === 'deepseek-account'
   }
 
   private handleModelProvider(req: IncomingMessage, res: ServerResponse, rawUrl: string): void {

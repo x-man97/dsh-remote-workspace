@@ -80,6 +80,55 @@ export function readLocalModelProviders(profilePatchPath: string, homePatchPath?
   return [...providers.entries()].map(([id, config]) => ({ id, config }))
 }
 
+export interface LocalDefaultModel {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+/** Local DeepSeek provider ids map onto the remote route that holds the injected credential. */
+export function remoteDefaultModelProvider(provider: string): string {
+  return provider === 'deepseek-account' ? 'deepseek-official' : provider
+}
+
+function collectDefaultModelRows(items: unknown[], into: { value?: LocalDefaultModel }): void {
+  const visitRow = (row: unknown): void => {
+    if (!isRecord(row) || row.id !== 'agent-default-model') return
+    const config = isRecord(row.config) ? row.config : undefined
+    if (config === undefined) return
+    const provider = typeof config.provider === 'string' ? config.provider.trim() : ''
+    const model = typeof config.model === 'string' ? config.model.trim() : ''
+    if (provider === '' || model === '') return
+    const reasoningEffort =
+      typeof config.reasoningEffort === 'string' && config.reasoningEffort.trim() !== ''
+        ? config.reasoningEffort.trim()
+        : undefined
+    into.value = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
+  }
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    if (Array.isArray(item.insert)) {
+      for (const row of item.insert) visitRow(row)
+    }
+    visitRow(item)
+  }
+}
+
+/**
+ * Read the local DSH's default model selection (`agent-default-model` row).
+ * Profile patch rows come first; deployment rows from the home patch override by row id.
+ */
+export function readLocalDefaultModel(profilePatchPath: string, homePatchPath?: string): LocalDefaultModel | undefined {
+  const collected: { value?: LocalDefaultModel } = {}
+  const profileText = safeRead(profilePatchPath)
+  if (profileText !== undefined) collectDefaultModelRows(parsePatchItems(profileText), collected)
+  if (homePatchPath !== undefined) {
+    const homeText = safeRead(homePatchPath)
+    if (homeText !== undefined) collectDefaultModelRows(parsePatchItems(homeText), collected)
+  }
+  return collected.value
+}
+
 export function modelProviderBaseUrl(config: Record<string, unknown>): string | undefined {
   const raw = config.baseURL
   if (typeof raw !== 'string') return undefined
@@ -143,6 +192,8 @@ export function remoteProviderConfig(
 export interface ModelProviderSyncOptions {
   mode: CredentialMode
   providers: LocalModelProvider[]
+  /** Local default model selection mirrored into the remote profile (local-env / local-proxy only). */
+  defaultModel?: LocalDefaultModel
   /** Local proxy origin (`http://127.0.0.1:<remotePort>`) used to rewrite provider baseURLs in local-proxy mode. */
   proxyOrigin?: string
   log: (line: string) => void
@@ -160,6 +211,8 @@ export interface ModelProviderSyncResult {
 interface SyncState {
   /** Provider ids injected by this plugin, mapped to the remote's own provider config before injection (null = added). */
   injected: Record<string, unknown | null>
+  /** Remote `agent-default-model` config before this plugin overrode it (null = the remote patch had no such row). */
+  defaultModel?: { config: Record<string, unknown> | null }
 }
 
 function stableStringify(value: unknown): string {
@@ -176,8 +229,19 @@ function stableStringify(value: unknown): string {
 async function readSyncState(transport: RemoteTransport, statePath: string): Promise<SyncState> {
   try {
     const sftp = await transport.sftp()
-    const raw = JSON.parse((await sftp.readFile(statePath)).toString('utf8')) as { injected?: unknown }
-    if (isRecord(raw.injected)) return { injected: raw.injected as Record<string, unknown | null> }
+    const raw = JSON.parse((await sftp.readFile(statePath)).toString('utf8')) as {
+      injected?: unknown
+      defaultModel?: unknown
+    }
+    if (isRecord(raw.injected)) {
+      const state: SyncState = { injected: raw.injected as Record<string, unknown | null> }
+      if (isRecord(raw.defaultModel)) {
+        const backup = raw.defaultModel.config
+        if (backup === null) state.defaultModel = { config: null }
+        else if (isRecord(backup)) state.defaultModel = { config: backup }
+      }
+      return state
+    }
   } catch {
     // missing or unreadable state means nothing was injected before
   }
@@ -236,7 +300,13 @@ export async function syncRemoteModelProviders(
     }
   }
 
-  if (previousIds.length === 0 && Object.keys(target).length === 0) {
+  const desiredDefault = options.mode === 'remote-native' ? undefined : options.defaultModel
+  if (
+    previousIds.length === 0 &&
+    Object.keys(target).length === 0 &&
+    previous.defaultModel === undefined &&
+    desiredDefault === undefined
+  ) {
     if (skipped.length > 0) {
       options.log(
         options.t('model.log.skipped', { count: skipped.length, providers: skipped.join(', ') }),
@@ -260,8 +330,12 @@ export async function syncRemoteModelProviders(
   }
   const seq = sequenceOf(doc)
   let row: YAMLMap | undefined
+  let defaultRow: YAMLMap | undefined
   for (const item of seq.items) {
-    if (isMap(item) && item.get('id') === MODEL_PROVIDER_ROW_ID) row = item
+    if (!isMap(item)) continue
+    const id = item.get('id')
+    if (id === MODEL_PROVIDER_ROW_ID) row = item
+    else if (id === 'agent-default-model') defaultRow = item
   }
 
   let existingConfig: Record<string, unknown> = {}
@@ -293,6 +367,43 @@ export async function syncRemoteModelProviders(
     merged[id] = config
   }
 
+  // Mirror the local default model selection into the remote profile. A previous injection is
+  // undone first so the saved backup always reflects the remote's own row.
+  let defaultRestored = false
+  let nextDefaultState: SyncState['defaultModel']
+  let originalDefault: Record<string, unknown> | null
+  if (previous.defaultModel !== undefined) {
+    originalDefault = previous.defaultModel.config
+    if (defaultRow !== undefined) {
+      if (originalDefault === null) {
+        seq.items = seq.items.filter((item) => item !== defaultRow)
+        defaultRow = undefined
+      } else {
+        defaultRow.set('config', nodeFromValue(doc, originalDefault))
+      }
+      defaultRestored = true
+    }
+  } else if (defaultRow !== undefined) {
+    const configNode = defaultRow.get('config')
+    const js = configNode !== undefined && configNode !== null ? (configNode as any).toJS?.(doc) : undefined
+    originalDefault = isRecord(js) ? js : null
+  } else {
+    originalDefault = null
+  }
+  if (desiredDefault !== undefined) {
+    const defaultConfig: Record<string, unknown> = {
+      provider: remoteDefaultModelProvider(desiredDefault.provider),
+      model: desiredDefault.model,
+      ...(desiredDefault.reasoningEffort === undefined ? {} : { reasoningEffort: desiredDefault.reasoningEffort }),
+    }
+    if (defaultRow === undefined) {
+      seq.items.push(nodeFromValue(doc, { id: 'agent-default-model', config: defaultConfig }))
+    } else {
+      defaultRow.set('config', nodeFromValue(doc, defaultConfig))
+    }
+    nextDefaultState = { config: originalDefault }
+  }
+
   let patchChanged = false
   const hasTargets = Object.keys(target).length > 0
   if (row === undefined && hasTargets) {
@@ -300,7 +411,7 @@ export async function syncRemoteModelProviders(
   } else if (row !== undefined) {
     row.set('config', nodeFromValue(doc, { ...existingConfig, providers: merged }))
   }
-  if (row !== undefined || hasTargets) {
+  if (row !== undefined || hasTargets || previous.defaultModel !== undefined || desiredDefault !== undefined) {
     let nextText: string
     try {
       nextText = doc.toString()
@@ -329,10 +440,13 @@ export async function syncRemoteModelProviders(
     }
   }
 
-  const nextState: SyncState = { injected: nextBackup }
+  const nextState: SyncState = {
+    injected: nextBackup,
+    ...(nextDefaultState === undefined ? {} : { defaultModel: nextDefaultState }),
+  }
   const stateChanged = stableStringify(previous) !== stableStringify(nextState)
   if (stateChanged) {
-    if (Object.keys(nextBackup).length === 0) {
+    if (Object.keys(nextBackup).length === 0 && nextDefaultState === undefined) {
       await sftp.unlink(statePath).catch(() => undefined)
     } else {
       await mkdirp(sftp, paths.runDir, options.t)
@@ -348,6 +462,21 @@ export async function syncRemoteModelProviders(
       options.log(options.t('model.log.injected', { count: injected.length, providers: injected.join(', ') }))
     } else if (restored) {
       options.log(options.t('model.log.restored'))
+    }
+    if (desiredDefault !== undefined && nextDefaultState !== undefined) {
+      const effort =
+        desiredDefault.reasoningEffort === undefined
+          ? ''
+          : options.t('model.log.effortSuffix', { effort: desiredDefault.reasoningEffort })
+      options.log(
+        options.t('model.log.defaultModel', {
+          provider: remoteDefaultModelProvider(desiredDefault.provider),
+          model: desiredDefault.model,
+          effort,
+        }),
+      )
+    } else if (defaultRestored) {
+      options.log(options.t('model.log.defaultModelRestored'))
     }
   }
   if (skipped.length > 0) {
