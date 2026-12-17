@@ -53,7 +53,7 @@ export const en: Record<keyof typeof zh, string> = {
   'addMachine.adding': 'Adding…',
   'addMachine.submit': 'Add Host',
   'addMachine.hint':
-    'Host aliases in this machine\'s ~/.ssh/config are also read automatically; on Windows, local WSL distributions are listed automatically too (connected directly, no sshd needed). The host key is pinned on first connection (TOFU) and stored in the local plugin directory.',
+    'Host aliases in this machine\'s ~/.ssh/config are also read automatically; on Windows, local WSL distributions are listed automatically too (experimental; connected directly, no sshd needed). The host key is pinned on first connection (TOFU) and stored in the local plugin directory.',
 
   'config.title': 'Configure · {name}',
   'config.subtitle': 'Applies to this host: remote runtime, plugin installs, and model credentials',
@@ -76,10 +76,10 @@ export const en: Record<keyof typeof zh, string> = {
   'workspaces.toolbarHint':
     'Local DSH {version} · manage hosts only, remote workspaces appear after connecting · isolated root ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    'No hosts yet. On Windows, local WSL distributions are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
+    'No hosts yet. On Windows, local WSL distributions (experimental) are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
 
   'machine.manual': 'Manual',
-  'machine.wslBadge': 'WSL',
+  'machine.wslBadge': 'WSL (Experimental)',
   'machine.wslMeta': 'WSL · {distro}',
   'machine.tabOpen': 'Remote tab open',
   'machine.localToRemote': 'local 127.0.0.1:{local} → remote {remote}',
@@ -118,7 +118,7 @@ export const en: Record<keyof typeof zh, string> = {
   'plugins.batchInstall': 'Batch Install ({count})',
   'plugins.batchUninstall': 'Batch Uninstall ({count})',
   'plugins.defaultPolicy': 'Default policy: keep remote on conflict · sync config {config} · sync data {data}',
-  'plugins.noMachines': 'No machines yet. Add an SSH host in the Workspaces tab (on Windows, auto-discovered WSL distros are available directly) and connect.',
+  'plugins.noMachines': 'No machines yet. Add an SSH host in the Workspaces tab (on Windows, auto-discovered WSL distros (experimental) are available directly) and connect.',
   'plugins.notConnected': '{name} is not connected',
   'plugins.connectHint':
     'After connecting, you can read the plugin list of the remote managed profile and install local plugins to the remote (optionally syncing config and data).',

@@ -291,7 +291,7 @@ stateDiagram-v2
 
 配置同步不包含核心模型配置条目；「默认模型」类核心配置不随插件配置同步，远端首次打开时用户自行选择（或经 `remote-native` 在远端窗口设置）。
 
-### 4.7 WSL 远端（`wsl.exe` 传输，v0.1 已实现）
+### 4.7 WSL 远端（`wsl.exe` 传输，v0.1 实验性）
 
 本地 DSH 运行在 Windows 时，把本机 WSL 分发版作为远端目标，**无需在 WSL 内配置 sshd**（对标 VS Code Remote-WSL）。
 

@@ -466,7 +466,7 @@ export function WorkspacesView(props: {
                     <span className="drw-badge" data-tone={stateTone(status.state)}>
                       {t(STATE_KEY[status.state])}
                     </span>
-                    <span className="drw-badge">
+                    <span className="drw-badge" data-tone={machine.source === 'wsl' ? 'warn' : undefined}>
                       {machine.source === 'ssh-config'
                         ? '~/.ssh/config'
                         : machine.source === 'wsl'

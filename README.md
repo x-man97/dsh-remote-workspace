@@ -29,12 +29,12 @@ Design doc (Chinese): [docs/design.md](docs/design.md).
   - `local-proxy` establishes a reverse tunnel on connect (SSH reverse port forwarding; in WSL, a Node relay inside the distro; the remote loopback fixed port is recorded in remote `run/remote.json` with mode 0600) to the local credential proxy; the remote runtime only receives placeholder credentials and a `DEEPSEEK_BASE_URL` pointing at the reverse port — no real key ever touches the remote disk.
   - The local proxy resolves the DeepSeek API key at request time following the local DSH credential order (`.credentials.yaml` refs → process env → `$DSH_HOME/.env`), replaces the placeholder credentials and forwards to the locally configured DeepSeek upstream (`DEEPSEEK_BASE_URL` or the official endpoint). The real key never leaves the machine; after the tunnel is closed, remote model calls fail instead of falling back to direct connections. DeepSeek account login is not supported for local credentials (API key only) — the config dialog warns about this.
   - The host "Configure..." dialog shows whether local DeepSeek credentials are available and their source (never echoes the key); switching the credential mode restarts the remote runtime on the next connect to apply it.
-- **WSL remotes (Windows host)**: on Windows, DSH discovers local WSL distributions via `wsl.exe --list --quiet` and lists them as `WSL · <distro>` hosts — **no sshd is needed inside WSL** (similar to VS Code Remote-WSL):
+- **WSL remotes (Windows host, experimental)**: on Windows, DSH discovers local WSL distributions via `wsl.exe --list --quiet` and lists them as `WSL · <distro>` hosts — **no sshd is needed inside WSL** (similar to VS Code Remote-WSL):
   - The transport runs a POSIX shell inside the distro via `wsl.exe -d <distro> -- sh -s`; file read/write/backup/sync go through the shell + base64. The managed root stays at `~/.dsh-remote-workspace/` inside the distro, isolated from its native `~/.dsh`.
   - Platform probing filters out `/mnt/<drive>` Windows PATH entries so Windows node/curl are not picked up by mistake.
   - The local tunnel (Windows → WSL remote DSH port) relies on WSL localhost forwarding (`localhostForwarding`, on by default); reverse tunnels (local network proxy / local credential proxy) are multiplexed through the same Windows→WSL connection by a Node relay helper inside the distro, so no WSL → Windows outbound access or firewall rules are required.
   - In "tunnel to local network" mode, if WSL has no Node yet, a Node archive is downloaded on the Windows host and uploaded/extracted to serve as relay and managed runtime; everything else (npm mirror, credential source, plugin install/sync, operation logs and i18n) is identical to SSH hosts.
-  - Only appears on Windows hosts (`process.platform === 'win32'`); WSL1 and WSL2 both work, WSL2 is recommended.
+  - Only appears on Windows hosts (`process.platform === 'win32'`); WSL1 and WSL2 both work, WSL2 is recommended. WSL transport is marked **experimental** in the UI.
 - **Internationalization (Chinese / English)**: client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages all ship with Chinese and English dictionaries; the client registers dictionaries through the DSH `locale` service and follows "Settings → General → UI language" live (Chinese when Chinese is selected, English otherwise); the host localizes output per the `x-drw-locale` request header.
 - **Settings page (DSH Settings → Remote Workspace / the "Settings" tab in the panel)**: default sync config/data toggles, default conflict policy, window mode, remote managed root and profile name, DSH version override.
 
@@ -112,12 +112,12 @@ DeepSeek Harness 的远程工作区插件（v0.1）：远端为运行时、本�
   - `local-proxy` 在连接时建立反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继，远端回环固定端口，记录于远端 `run/remote.json` 0600）→ 本机凭据代理；远端运行时只注入占位凭据与指向反向端口的 `DEEPSEEK_BASE_URL`，不落盘任何真实密钥；
   - 本机代理按本地 DSH 凭据解析顺序实时读取 DeepSeek API Key（`.credentials.yaml` refs → 进程环境变量 → `$DSH_HOME/.env`），替换占位凭据后转发到本地配置的 DeepSeek 上游（`DEEPSEEK_BASE_URL` 或官方端点）；真实密钥不出本机，断开隧道后远端模型调用失败而非降级直连；本地凭据配置不支持 DeepSeek 账号登录（仅支持 API Key），配置弹窗内会明确提醒；
   - 主机「配置...」弹窗显示本机 DeepSeek 凭据是否可用及来源（不回显密钥）；切换凭据模式后下次连接自动重启远端运行时以应用。
-- **WSL 远端（Windows 本机）**：Windows 上的 DSH 自动通过 `wsl.exe --list --quiet` 发现本机 WSL 分发版，作为 `WSL · <distro>` 主机列出，**不需要在 WSL 里配置 sshd**（类似 VS Code Remote-WSL）：
+- **WSL 远端（Windows 本机，实验性）**：Windows 上的 DSH 自动通过 `wsl.exe --list --quiet` 发现本机 WSL 分发版，作为 `WSL · <distro>` 主机列出，**不需要在 WSL 里配置 sshd**（类似 VS Code Remote-WSL）：
   - 传输层通过 `wsl.exe -d <distro> -- sh -s` 在分发版内执行 POSIX shell，文件读写/备份/同步经 shell + base64 完成；托管根仍在分发版内 `~/.dsh-remote-workspace/`，与远端原生 `~/.dsh` 隔离；
   - 平台探测会过滤 `/mnt/<盘符>` 的 Windows PATH 条目，避免误选 Windows 的 node/curl；
   - 本地隧道（Windows → WSL 远端 DSH 端口）依赖 WSL 的 localhost 转发（`localhostForwarding`，默认开启）；反向隧道（本地网络代理 / 本地凭据代理）由分发版内 Node 中继 helper 经同一条 Windows→WSL 连接复用，不依赖 WSL → Windows 出站网络或防火墙放行；
   - 「隧道到本地网络」模式下若 WSL 尚无 Node，会先在本机下载 Node 压缩包并上传解压作为中继与托管运行时；其余配置（npm 镜像源、凭据来源、插件安装/同步、操作日志与 i18n）与 SSH 主机完全一致；
-  - 仅在 Windows 本机（`process.platform === 'win32'`）出现；WSL1 / WSL2 均可，推荐 WSL2。
+  - 仅在 Windows 本机（`process.platform === 'win32'`）出现；WSL1 / WSL2 均可，推荐 WSL2；界面中标记为「实验性」。
 - **多语言（中 / 英）**：客户端界面、设置页、远端标签栏，以及宿主侧的操作步骤与日志、计划预览、错误提示均提供中文与英文词典；客户端通过 DSH `locale` 服务注册词典并跟随「设置 → 通用 → 界面语言」即时切换（选中文用中文，其余语言回退英文）；宿主侧按请求头 `x-drw-locale` 输出对应语言文案。
 - **设置页（DSH 设置 → 远程工作区 / 面板「设置」页签）**：默认同步配置/数据开关、默认冲突策略、窗口形态、远端管理根与 profile 名、DSH 版本覆盖。
 

@@ -51,7 +51,7 @@ export const zh = {
   'addMachine.adding': '添加中…',
   'addMachine.submit': '添加主机',
   'addMachine.hint':
-    '也会自动读取本机 ~/.ssh/config 中的 Host 别名；Windows 下还会自动列出本机 WSL 分发版（直接连接，无需 sshd）。主机密钥首次连接时固定（TOFU）并保存在本地插件目录。',
+    '也会自动读取本机 ~/.ssh/config 中的 Host 别名；Windows 下还会自动列出本机 WSL 分发版（实验性；直接连接，无需 sshd）。主机密钥首次连接时固定（TOFU）并保存在本地插件目录。',
 
   'config.title': '配置 · {name}',
   'config.subtitle': '作用于该主机的远端运行时、插件安装与模型凭据',
@@ -74,10 +74,10 @@ export const zh = {
   'workspaces.toolbarHint':
     '本地 DSH {version} · 只维护主机，连接后显示远端工作区 · 隔离根 ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    '还没有可用的主机。Windows 下会自动发现本机 WSL 分发版；也可点击「添加 SSH 主机」，或在 ~/.ssh/config 中配置 Host 后刷新。',
+    '还没有可用的主机。Windows 下会自动发现本机 WSL 分发版（实验性）；也可点击「添加 SSH 主机」，或在 ~/.ssh/config 中配置 Host 后刷新。',
 
   'machine.manual': '手动登记',
-  'machine.wslBadge': 'WSL',
+  'machine.wslBadge': 'WSL（实验性）',
   'machine.wslMeta': 'WSL · {distro}',
   'machine.tabOpen': '远端标签已打开',
   'machine.localToRemote': '本地 127.0.0.1:{local} → 远端 {remote}',
@@ -116,7 +116,7 @@ export const zh = {
   'plugins.batchInstall': '批量安装（{count}）',
   'plugins.batchUninstall': '批量卸载（{count}）',
   'plugins.defaultPolicy': '默认策略：冲突保留远端 · 同步配置 {config} · 同步数据 {data}',
-  'plugins.noMachines': '还没有机器。先在「工作区」页签添加 SSH 主机（Windows 下可直接使用自动发现的 WSL 分发版）并连接。',
+  'plugins.noMachines': '还没有机器。先在「工作区」页签添加 SSH 主机（Windows 下可直接使用自动发现的 WSL 分发版（实验性））并连接。',
   'plugins.notConnected': '{name} 尚未连接',
   'plugins.connectHint':
     '连接后即可读取远端托管 profile 的插件清单，并把本地插件安装到远端（可选同步配置与数据）。',
