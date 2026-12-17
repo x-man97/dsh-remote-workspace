@@ -1177,7 +1177,10 @@ export class RemoteWorkspaceService {
     )
 
     const inspected = await session.api.inspect(spec, t)
-    if (inspected?.status !== 'accepted') {
+    // Some npm mirrors strip the top-level `dsh` field from registry metadata, so inspect can refuse a real
+    // bundle with not-a-bundle; installBundle verifies the installed manifest itself and rolls back on failure.
+    const metadataMissesBundle = inspected?.status === 'refused' && inspected?.problem === 'not-a-bundle'
+    if (inspected?.status !== 'accepted' && !metadataMissesBundle) {
       throw new Error(
         t('install.error.inspectRejected', {
           problem: inspected?.problem ?? 'unknown',
@@ -1185,9 +1188,13 @@ export class RemoteWorkspaceService {
         }).trim(),
       )
     }
-    if (inspected.bundle === false) throw new Error(t('install.error.notBundle'))
-    if (typeof inspected.name === 'string' && inspected.name !== name) {
-      handle.log(t('install.log.nameMismatch', { manifest: inspected.name, local: name }))
+    if (metadataMissesBundle) {
+      handle.log(t('install.log.inspectMetadataBypass', { name }))
+    } else {
+      if (inspected.bundle === false) throw new Error(t('install.error.notBundle'))
+      if (typeof inspected.name === 'string' && inspected.name !== name) {
+        handle.log(t('install.log.nameMismatch', { manifest: inspected.name, local: name }))
+      }
     }
 
     const baseOptions: Record<string, unknown> = { requestId: randomUUID(), saveExact: true, enabled: true }
@@ -1212,6 +1219,7 @@ export class RemoteWorkspaceService {
     }
     if (result?.application === 'failed') {
       const code = result.error?.code ?? 'unknown'
+      if (code === 'not-bundle') throw new Error(t('install.error.notBundle'))
       const diagnostic = result.error?.diagnostic ?? ''
       throw new Error(
         t('install.error.failed', {

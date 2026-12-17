@@ -107,6 +107,7 @@ export const en: Record<keyof typeof zh, string> = {
   'install.log.installing': 'Installing {spec} via npm ({network}{registry})',
   'install.error.inspectRejected': 'Precheck rejected: {problem} {reason}',
   'install.error.notBundle': 'Target package does not declare a DSH bundle and cannot be installed',
+  'install.log.inspectMetadataBypass': 'Precheck found no dsh.bundle in registry metadata for {name}; continuing install and verifying the installed manifest',
   'install.log.nameMismatch': 'Note: manifest name {manifest} differs from local name {local}',
   'install.error.buildApproval': 'Install blocked by build script approval ({builds}). After reviewing, choose "Approve Build Scripts & Retry"',
   'install.log.buildApproved': 'Approved build scripts: {builds}; retrying install…',

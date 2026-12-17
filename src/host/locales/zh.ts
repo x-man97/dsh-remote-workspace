@@ -105,6 +105,7 @@ export const zh = {
   'install.log.installing': '通过 npm 安装 {spec}（{network}{registry}）',
   'install.error.inspectRejected': '预检拒绝：{problem} {reason}',
   'install.error.notBundle': '目标包未声明 DSH bundle，无法安装',
+  'install.log.inspectMetadataBypass': '预检未在 registry 元数据中读到 dsh.bundle（{name}），继续安装并按实际包清单校验',
   'install.log.nameMismatch': '注意：包清单名称 {manifest} 与本地名称 {local} 不一致',
   'install.error.buildApproval': '安装被构建脚本审批拦截（{builds}）。请在确认后选择“批准构建脚本并重试”',
   'install.log.buildApproved': '已批准构建脚本：{builds}，重试安装…',
