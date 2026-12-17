@@ -28,6 +28,12 @@ const CREDENTIAL_SHORT_KEY: Record<CredentialMode, I18nKey> = {
   'local-proxy': 'credential.short.localProxy',
 }
 
+const CREDENTIAL_HINT_KEY: Record<CredentialMode, I18nKey> = {
+  'remote-native': 'settings.credentials.hint.remoteNative',
+  'local-env': 'settings.credentials.hint.localEnv',
+  'local-proxy': 'settings.credentials.hint.localProxy',
+}
+
 function stateTone(state: MachineState): string {
   if (state === 'connected') return 'ok'
   if (state === 'failed') return 'danger'
@@ -246,10 +252,12 @@ function ConfigDialog(props: {
                     : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
               </span>
             )}
-            <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
-              {t('settings.credentials.accountUnsupported')}
-            </span>
-            <span className="drw-hint">{t('settings.credentials.hint')}</span>
+            <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[credentialMode])}</span>
+            {credentialMode !== 'remote-native' && (
+              <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
+                {t('settings.credentials.accountUnsupported')}
+              </span>
+            )}
           </div>
 
           {error !== undefined && <div className="drw-errorbox">{error}</div>}

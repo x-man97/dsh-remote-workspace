@@ -2,7 +2,13 @@ import { useEffect, useState, type ReactElement } from 'react'
 
 import type { Settings } from '../shared/types'
 import { apiGet, apiPut } from './api'
-import { localeTag, useI18n } from './i18n'
+import { localeTag, useI18n, type I18nKey } from './i18n'
+
+const WINDOW_HINT_KEY: Record<Settings['windowMode'], I18nKey> = {
+  auto: 'settings.window.hint.auto',
+  overlay: 'settings.window.hint.overlay',
+  'external-browser': 'settings.window.hint.externalBrowser',
+}
 
 export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings: Settings) => void } = {}): ReactElement {
   const t = useI18n()
@@ -138,7 +144,7 @@ export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings
             <option value="overlay">{t('settings.window.overlay')}</option>
             <option value="external-browser">{t('settings.window.externalBrowser')}</option>
           </select>
-          <span className="drw-hint">{t('settings.window.hint')}</span>
+          <span className="drw-hint">{t(WINDOW_HINT_KEY[settings.windowMode])}</span>
         </div>
       </div>
 

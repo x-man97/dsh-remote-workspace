@@ -191,8 +191,12 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.credentials.remoteNative': 'Remote managed credentials (default)',
   'settings.credentials.localEnv': 'Local environment variable injection',
   'settings.credentials.localProxy': 'Local credential proxy (real key stays local)',
-  'settings.credentials.hint':
-    'Managed credentials are configured under Models in the remote window; local env injection and the local credential proxy use this machine\'s DeepSeek API key (resolved like local DSH: .credentials.yaml refs → DEEPSEEK_API_KEY environment variable → $DSH_HOME/.env). The local proxy forwards model requests through an SSH reverse tunnel, keeps the real key off the remote, and requires the local DSH host to stay running; changes take effect on the next connection.',
+  'settings.credentials.hint.remoteNative':
+    'Use the remote managed home\'s own credentials: configure them under Models in the remote window, or inject remote-side environment variables at launch; local keys are never sent to the remote.',
+  'settings.credentials.hint.localEnv':
+    'Inject this machine\'s DeepSeek API key into the remote runtime launch environment via SSH (process env only, not written to disk); API key only (.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
+  'settings.credentials.hint.localProxy':
+    'An SSH reverse tunnel forwards remote model requests back to the local credential proxy, which injects the real API key; the real key never leaves this machine and the remote only keeps a placeholder credential plus a baseURL redirect; API key only, account sign-in is not supported; requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
   'settings.credentials.accountUnsupported':
     'Note: local credential configuration does not support DeepSeek account sign-in; use an API key (DEEPSEEK_API_KEY or local .credentials.yaml refs).',
   'settings.credentials.statusLoading': 'Checking local credential…',
@@ -208,7 +212,12 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.window.auto': 'Auto (default)',
   'settings.window.overlay': 'Overlay tabs in the main window',
   'settings.window.externalBrowser': 'System browser window',
-  'settings.window.hint': 'One tab per machine; opening again focuses the existing tab.',
+  'settings.window.hint.auto':
+    'Automatic: uses a native standalone window on desktop when the current desktop build supports it, otherwise overlay tabs in the main window; on the browser it falls back to a new browser tab.',
+  'settings.window.hint.overlay':
+    'Open remote pages as overlay tabs inside the main window: one persistent tab per machine (separate webview and partition); switching does not reload, and opening again focuses the existing tab.',
+  'settings.window.hint.externalBrowser':
+    'Open each remote page in a system browser window, independent of the DSH main window; subject to browser popup blocking and the shared Cookie jar on the same host.',
   'settings.runtime.title': 'Remote Runtime',
   'settings.runtime.root': 'Remote management root',
   'settings.runtime.profileName': 'Managed profile name',

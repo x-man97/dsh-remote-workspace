@@ -189,8 +189,12 @@ export const zh = {
   'settings.credentials.remoteNative': '远端托管凭据（默认）',
   'settings.credentials.localEnv': '本地环境变量注入',
   'settings.credentials.localProxy': '本地凭据代理（真实密钥不出本机）',
-  'settings.credentials.hint':
-    '远端托管凭据在远端窗口的 Models 中配置；本地环境变量注入与本地凭据代理使用本机 DeepSeek API Key（按本地 DSH 解析顺序：.credentials.yaml refs → DEEPSEEK_API_KEY 环境变量 → $DSH_HOME/.env）。本地凭据代理经 SSH 反向隧道转发模型请求，真实密钥不出本机，需保持本地 DSH 运行；修改后下次连接生效。',
+  'settings.credentials.hint.remoteNative':
+    '使用远端托管 home 自己的凭据：在远端窗口的 Models 中配置，或启动时注入远端侧自有环境变量；不会把本机密钥带到远端。',
+  'settings.credentials.hint.localEnv':
+    '启动远端运行时经 SSH 注入本机 DeepSeek API Key 环境变量（只存在远端进程环境，不落盘）；仅支持 API Key（.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env），不支持账号登录；修改后下次连接生效。',
+  'settings.credentials.hint.localProxy':
+    'SSH 反向隧道把远端模型请求转发回本机凭据代理，由本机注入真实 API Key；真实密钥不出本机，远端只保留占位凭据与 baseURL 重定向；仅支持 API Key、不支持账号登录；需保持本地 DSH 运行，断开隧道后远端模型调用失败；修改后下次连接生效。',
   'settings.credentials.accountUnsupported':
     '注意：本地凭据配置不支持 DeepSeek 账号登录，请使用 API Key（DEEPSEEK_API_KEY 或本地 .credentials.yaml refs）。',
   'settings.credentials.statusLoading': '正在检查本机凭据…',
@@ -206,7 +210,12 @@ export const zh = {
   'settings.window.auto': '自动（默认）',
   'settings.window.overlay': '主窗口内浮层多标签',
   'settings.window.externalBrowser': '系统浏览器窗口',
-  'settings.window.hint': '每台机器一个标签，重复打开会聚焦已有标签。',
+  'settings.window.hint.auto':
+    '自动选择：桌面端优先使用原生独立窗口（若当前桌面版本支持），否则使用主窗口内浮层多标签；浏览器端降级为系统浏览器新标签页。',
+  'settings.window.hint.overlay':
+    '在主窗口内以浮层标签打开远端页面：每台机器一个常驻标签（独立 webview 与 partition），切换不重载，重复打开聚焦已有标签。',
+  'settings.window.hint.externalBrowser':
+    '每个远端页面在系统默认浏览器窗口打开，与 DSH 主窗口独立并列；受浏览器弹窗拦截与同主机 Cookie 罐限制。',
   'settings.runtime.title': '远端运行时',
   'settings.runtime.root': '远端管理根',
   'settings.runtime.profileName': '托管 profile 名',
