@@ -7,6 +7,7 @@ import type {
   MachineInfo,
   MachineState,
   MachineStateView,
+  MachineStatus,
   RemoteWorkspaceInfo,
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
@@ -304,6 +305,7 @@ export function WorkspacesView(props: {
   onOpen: (machine: MachineInfo) => void
   onAddMachine: (input: { name?: string; host: string; port: number; user: string; identityFile?: string }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
+  onSetMachineHidden: (machineId: string, hidden: boolean) => Promise<void>
   onSaveMachineConfig: (
     machineId: string,
     patch: { installNetwork: InstallNetwork; npmRegistry?: string; credentialMode: CredentialMode },
@@ -318,6 +320,7 @@ export function WorkspacesView(props: {
   const [remoteWs, setRemoteWs] = useState<Record<string, RemoteWsState>>({})
   const [reloadKey, setReloadKey] = useState(0)
   const [configDialogId, setConfigDialogId] = useState<string | undefined>(undefined)
+  const [showHidden, setShowHidden] = useState(false)
   const busyMachineId = props.busyMachineId
 
   const connectedKey = view.machines
@@ -402,6 +405,120 @@ export function WorkspacesView(props: {
     )
   }
 
+  const toggleHidden = (machineId: string, hidden: boolean): void => {
+    void props.onSetMachineHidden(machineId, hidden).catch((error: unknown) =>
+      props.onToast(error instanceof Error ? error.message : String(error)),
+    )
+  }
+
+  const renderMachineCard = (machine: MachineInfo & { status: MachineStatus }, isHidden: boolean): ReactElement => {
+    const status = machine.status
+    const busy = busyMachineId === machine.id
+    const connected = status.state === 'connected'
+    const overlayOpen = props.overlayMachineIds.includes(machine.id)
+    const externalUrl = props.externalUrls[machine.id]
+    const metaParts =
+      machine.source === 'wsl'
+        ? [t('machine.wslMeta', { distro: machine.distro ?? machine.name })]
+        : [`${machine.user}@${machine.host}:${machine.port}`]
+    if (status.localPort !== undefined && status.remotePort !== undefined) {
+      metaParts.push(t('machine.localToRemote', { local: status.localPort, remote: status.remotePort }))
+    }
+    if (status.runtimeVersion !== undefined) metaParts.push(`DSH ${status.runtimeVersion}`)
+    if (machine.source === 'ssh-config' && machine.identityFile !== undefined) {
+      metaParts.push(t('machine.identityFile', { file: machine.identityFile }))
+    }
+    metaParts.push(
+      t('machine.npmNetwork', {
+        mode: machine.installNetwork === 'tunnel' ? t('network.tunnelShort') : t('network.directShort'),
+      }),
+    )
+    metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
+    if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
+    return (
+      <div className="drw-card" key={machine.id}>
+        <div className="drw-card-head">
+          <div style={{ minWidth: 0 }}>
+            <div className="drw-card-title">
+              <span className="drw-dot" data-state={status.state} />
+              <span>{machine.name}</span>
+              <span className="drw-badge" data-tone={stateTone(status.state)}>
+                {t(STATE_KEY[status.state])}
+              </span>
+              <span className="drw-badge" data-tone={machine.source === 'wsl' ? 'warn' : undefined}>
+                {machine.source === 'ssh-config'
+                  ? '~/.ssh/config'
+                  : machine.source === 'wsl'
+                    ? t('machine.wslBadge')
+                    : t('machine.manual')}
+              </span>
+              {isHidden && <span className="drw-badge">{t('machine.hiddenBadge')}</span>}
+              {overlayOpen && <span className="drw-badge" data-tone="accent">{t('machine.tabOpen')}</span>}
+            </div>
+            <div className="drw-card-meta">{metaParts.join(' · ')}</div>
+            {status.state === 'failed' && status.message !== undefined && (
+              <div className="drw-errorbox" style={{ marginTop: 8, marginBottom: 0, wordBreak: 'break-word' }}>
+                {status.message}
+              </div>
+            )}
+          </div>
+          <div className="drw-card-actions">
+            {connected ? (
+              <>
+                <button className="drw-btn drw-btn-primary" onClick={() => props.onOpen(machine)} disabled={busy}>
+                  {t('machine.openRemote')}
+                </button>
+                <button className="drw-btn" onClick={() => props.onDisconnect(machine.id)} disabled={busy}>
+                  {t('common.disconnect')}
+                </button>
+                <button className="drw-btn drw-btn-danger" onClick={() => props.onStopRuntime(machine.id)} disabled={busy}>
+                  {t('common.stopRuntime')}
+                </button>
+              </>
+            ) : (
+              <button className="drw-btn drw-btn-primary" onClick={() => props.onConnect(machine.id)} disabled={busy}>
+                {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
+              </button>
+            )}
+            <button className="drw-btn drw-btn-sm" onClick={() => setConfigDialogId(machine.id)} disabled={busy}>
+              {t('machine.configButton')}
+            </button>
+            <button className="drw-btn drw-btn-sm" onClick={() => toggleHidden(machine.id, !isHidden)} disabled={busy}>
+              {isHidden ? t('machine.show') : t('machine.hide')}
+            </button>
+            {machine.source === 'manual' && !connected && (
+              <button
+                className="drw-btn drw-btn-danger drw-btn-sm"
+                onClick={() => {
+                  void props.onRemoveMachine(machine.id).catch((error: unknown) =>
+                    props.onToast(error instanceof Error ? error.message : String(error)),
+                  )
+                }}
+                disabled={busy}
+              >
+                {t('common.remove')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div style={{ marginTop: 12 }}>
+          {renderWorkspaces(machine, connected)}
+          {externalUrl !== undefined && (
+            <div style={{ marginTop: 8 }}>
+              <a href={externalUrl} target="_blank" rel="noreferrer" className="drw-hint" style={{ color: 'var(--drw-accent)' }}>
+                {t('machine.externalOpenHint')}
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const visibleMachines = view.machines.filter((machine) => machine.hidden !== true)
+  const hiddenMachines = view.machines.filter((machine) => machine.hidden === true)
+
   const configMachine = configDialogId === undefined ? undefined : view.machines.find((item) => item.id === configDialogId)
   return (
     <>
@@ -431,107 +548,32 @@ export function WorkspacesView(props: {
         {view.machines.length === 0 && !addingMachine && (
           <div className="drw-empty">{t('workspaces.noMachines')}</div>
         )}
+        {visibleMachines.length === 0 && hiddenMachines.length > 0 && !showHidden && (
+          <div className="drw-hint" style={{ marginBottom: 10 }}>
+            {t('workspaces.allHidden', { count: hiddenMachines.length })}
+          </div>
+        )}
 
-        {view.machines.map((machine) => {
-          const status = machine.status
-          const busy = busyMachineId === machine.id
-          const connected = status.state === 'connected'
-          const overlayOpen = props.overlayMachineIds.includes(machine.id)
-          const externalUrl = props.externalUrls[machine.id]
-          const metaParts =
-            machine.source === 'wsl'
-              ? [t('machine.wslMeta', { distro: machine.distro ?? machine.name })]
-              : [`${machine.user}@${machine.host}:${machine.port}`]
-          if (status.localPort !== undefined && status.remotePort !== undefined) {
-            metaParts.push(t('machine.localToRemote', { local: status.localPort, remote: status.remotePort }))
-          }
-          if (status.runtimeVersion !== undefined) metaParts.push(`DSH ${status.runtimeVersion}`)
-          if (machine.source === 'ssh-config' && machine.identityFile !== undefined) {
-            metaParts.push(t('machine.identityFile', { file: machine.identityFile }))
-          }
-          metaParts.push(
-            t('machine.npmNetwork', {
-              mode: machine.installNetwork === 'tunnel' ? t('network.tunnelShort') : t('network.directShort'),
-            }),
-          )
-          metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
-          if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
-          return (
-            <div className="drw-card" key={machine.id}>
-              <div className="drw-card-head">
-                <div style={{ minWidth: 0 }}>
-                  <div className="drw-card-title">
-                    <span className="drw-dot" data-state={status.state} />
-                    <span>{machine.name}</span>
-                    <span className="drw-badge" data-tone={stateTone(status.state)}>
-                      {t(STATE_KEY[status.state])}
-                    </span>
-                    <span className="drw-badge" data-tone={machine.source === 'wsl' ? 'warn' : undefined}>
-                      {machine.source === 'ssh-config'
-                        ? '~/.ssh/config'
-                        : machine.source === 'wsl'
-                          ? t('machine.wslBadge')
-                          : t('machine.manual')}
-                    </span>
-                    {overlayOpen && <span className="drw-badge" data-tone="accent">{t('machine.tabOpen')}</span>}
-                  </div>
-                  <div className="drw-card-meta">{metaParts.join(' · ')}</div>
-                  {status.state === 'failed' && status.message !== undefined && (
-                    <div className="drw-errorbox" style={{ marginTop: 8, marginBottom: 0, wordBreak: 'break-word' }}>
-                      {status.message}
-                    </div>
-                  )}
-                </div>
-                <div className="drw-card-actions">
-                  {connected ? (
-                    <>
-                      <button className="drw-btn drw-btn-primary" onClick={() => props.onOpen(machine)} disabled={busy}>
-                        {t('machine.openRemote')}
-                      </button>
-                      <button className="drw-btn" onClick={() => props.onDisconnect(machine.id)} disabled={busy}>
-                        {t('common.disconnect')}
-                      </button>
-                      <button className="drw-btn drw-btn-danger" onClick={() => props.onStopRuntime(machine.id)} disabled={busy}>
-                        {t('common.stopRuntime')}
-                      </button>
-                    </>
-                  ) : (
-                    <button className="drw-btn drw-btn-primary" onClick={() => props.onConnect(machine.id)} disabled={busy}>
-                      {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
-                    </button>
-                  )}
-                  <button className="drw-btn drw-btn-sm" onClick={() => setConfigDialogId(machine.id)} disabled={busy}>
-                    {t('machine.configButton')}
-                  </button>
-                  {machine.source === 'manual' && !connected && (
-                    <button
-                      className="drw-btn drw-btn-danger drw-btn-sm"
-                      onClick={() => {
-                        void props.onRemoveMachine(machine.id).catch((error: unknown) =>
-                          props.onToast(error instanceof Error ? error.message : String(error)),
-                        )
-                      }}
-                      disabled={busy}
-                    >
-                      {t('common.remove')}
-                    </button>
-                  )}
-                </div>
-              </div>
+        {visibleMachines.map((machine) => renderMachineCard(machine, false))}
 
-              <div style={{ marginTop: 12 }}>
-                {renderWorkspaces(machine, connected)}
-                {externalUrl !== undefined && (
-                  <div style={{ marginTop: 8 }}>
-                    <a href={externalUrl} target="_blank" rel="noreferrer" className="drw-hint" style={{ color: 'var(--drw-accent)' }}>
-                      {t('machine.externalOpenHint')}
-                    </a>
-                  </div>
-                )}
+        {hiddenMachines.length > 0 && (
+          <div>
+            <button
+              className="drw-btn drw-btn-sm"
+              aria-expanded={showHidden}
+              onClick={() => setShowHidden((value) => !value)}
+            >
+              {showHidden
+                ? t('workspaces.hiddenCollapse', { count: hiddenMachines.length })
+                : t('workspaces.hiddenExpand', { count: hiddenMachines.length })}
+            </button>
+            {showHidden && (
+              <div style={{ marginTop: 10 }}>
+                {hiddenMachines.map((machine) => renderMachineCard(machine, true))}
               </div>
-            </div>
-          )
-        })}
+            )}
+          </div>
+        )}
       </div>
     </div>
     {configMachine !== undefined && (

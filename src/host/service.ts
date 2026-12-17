@@ -164,6 +164,7 @@ export class RemoteWorkspaceService {
   listMachines(): MachineInfo[] {
     const ports = this.store.ports.load()
     const configs = this.store.machineConfig.load()
+    const hiddenHosts = new Set(this.store.hiddenHosts.load())
     const configOf = (id: string): MachineConfig => {
       const record = configs[id]
       const credentialMode: CredentialMode =
@@ -191,6 +192,7 @@ export class RemoteWorkspaceService {
         distro: distro.name,
         ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
         ...configOf(id),
+        ...(hiddenHosts.has(id) ? { hidden: true } : {}),
       })
     }
     for (const host of readSshConfigHosts()) {
@@ -205,6 +207,7 @@ export class RemoteWorkspaceService {
         source: 'ssh-config',
         ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
         ...configOf(id),
+        ...(hiddenHosts.has(id) ? { hidden: true } : {}),
       })
     }
     for (const machine of this.store.machines.load()) {
@@ -218,6 +221,7 @@ export class RemoteWorkspaceService {
         source: 'manual',
         ...(machine.localPort === undefined ? {} : { localPort: machine.localPort }),
         ...configOf(machine.id),
+        ...(hiddenHosts.has(machine.id) ? { hidden: true } : {}),
       })
     }
     return result
@@ -261,6 +265,22 @@ export class RemoteWorkspaceService {
     if (machine.source !== 'manual') throw new ServiceError('NOT_REMOVABLE', t('error.notRemovable'))
     this.disconnect(machineId)
     this.store.machines.save(this.store.machines.load().filter((item) => item.id !== machineId))
+    const hiddenHosts = this.store.hiddenHosts.load()
+    if (hiddenHosts.includes(machineId)) {
+      this.store.hiddenHosts.save(hiddenHosts.filter((id) => id !== machineId))
+    }
+  }
+
+  /** Hide or show a host in the host list; the host itself stays registered and usable. */
+  setMachineHidden(machineId: string, hidden: boolean, t: Translator): MachineInfo {
+    this.resolveMachine(machineId, t)
+    const current = this.store.hiddenHosts.load()
+    if (hidden) {
+      if (!current.includes(machineId)) this.store.hiddenHosts.save([...current, machineId])
+    } else if (current.includes(machineId)) {
+      this.store.hiddenHosts.save(current.filter((id) => id !== machineId))
+    }
+    return this.resolveMachine(machineId, t)
   }
 
   getMachineStatus(machineId: string): MachineStatus {

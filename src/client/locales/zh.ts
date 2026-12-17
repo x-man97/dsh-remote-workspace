@@ -75,10 +75,16 @@ export const zh = {
     '本地 DSH {version} · 只维护主机，连接后显示远端工作区 · 隔离根 ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
     '还没有可用的主机。Windows 下会自动发现本机 WSL 分发版（实验性）；也可点击「添加 SSH 主机」，或在 ~/.ssh/config 中配置 Host 后刷新。',
+  'workspaces.hiddenExpand': '显示已隐藏的主机（{count}）',
+  'workspaces.hiddenCollapse': '收起已隐藏的主机（{count}）',
+  'workspaces.allHidden': '所有主机均已隐藏（{count} 台），点击下方按钮可重新显示。',
 
   'machine.manual': '手动登记',
   'machine.wslBadge': 'WSL（实验性）',
   'machine.wslMeta': 'WSL · {distro}',
+  'machine.hide': '隐藏',
+  'machine.show': '显示',
+  'machine.hiddenBadge': '已隐藏',
   'machine.tabOpen': '远端标签已打开',
   'machine.localToRemote': '本地 127.0.0.1:{local} → 远端 {remote}',
   'machine.identityFile': '私钥 {file}',

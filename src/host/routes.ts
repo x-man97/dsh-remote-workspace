@@ -116,6 +116,14 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
       }),
     },
     {
+      path: `${ROUTE_PREFIX}/machines/hidden`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) =>
+        service.setMachineHidden(requireString(body, 'machineId', t), body.hidden === true, t),
+      ),
+    },
+    {
       path: `${ROUTE_PREFIX}/machines/config`,
       methods: ['POST'],
       requestBody: 'buffered',

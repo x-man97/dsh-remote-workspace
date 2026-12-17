@@ -199,6 +199,10 @@ export function App(): ReactElement {
             await apiPost('/machines/remove', { id: machineId })
             await refresh()
           }}
+          onSetMachineHidden={async (machineId, hidden) => {
+            await apiPost('/machines/hidden', { machineId, hidden })
+            await refresh()
+          }}
           onSaveMachineConfig={onSaveMachineConfig}
           overlayMachineIds={shell.tabs.map((item) => item.machineId)}
           externalUrls={shell.externalUrls}

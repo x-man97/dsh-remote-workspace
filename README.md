@@ -10,7 +10,7 @@ Design doc (Chinese): [docs/design.md](docs/design.md).
 
 ### Implemented in v0.1
 
-- **Remote Workspaces page** (tabs: Workspaces / Remote Plugins / Operation Logs / Settings): manages hosts only (`~/.ssh/config` auto-discovery + manual entries; **on Windows, WSL distributions are discovered automatically**, see "WSL remotes" below) and keeps no local workspace registry. One-click connect / disconnect / stop remote runtime. After connecting, the host card lists the workspaces already present in the remote DSH (read from remote `$DSH_HOME/storages/workspace.json`), which can be opened directly in a remote window. Each host has a "Configure..." dialog for its model credential source and "npm network config" (remote direct (default) / tunnel to local network) plus an optional npm registry mirror. Operation steps and live logs are shown in the Operation Logs tab.
+- **Remote Workspaces page** (tabs: Workspaces / Remote Plugins / Operation Logs / Settings): manages hosts only (`~/.ssh/config` auto-discovery + manual entries; **on Windows, WSL distributions are discovered automatically**, see "WSL remotes" below) and keeps no local workspace registry. One-click connect / disconnect / stop remote runtime. After connecting, the host card lists the workspaces already present in the remote DSH (read from remote `$DSH_HOME/storages/workspace.json`), which can be opened directly in a remote window. Each host has a "Configure..." dialog for its model credential source and "npm network config" (remote direct (default) / tunnel to local network) plus an optional npm registry mirror. Hosts can be hidden from the list and shown again via the "Show hidden hosts" toggle. Operation steps and live logs are shown in the Operation Logs tab.
 - **Remote runtime (isolated managed root, VS Code Server style)**:
   - Everything lives under `~/.dsh-remote-workspace/` on the remote: `runtime/` (Node + `@deepseek-ai/dsh` + pnpm), `home/` (dedicated `DSH_HOME` with managed profile `remote`), `agents/`, `run/`, `logs/`, `uploads/`, `backups/`.
   - Never reads or writes the remote native `~/.dsh`. If the remote has no compatible Node, Node 24.22.3 is downloaded automatically (nodejs.org / npmmirror), then DSH matching the local version is installed via npm. Runtime installation and plugin installation share the per-host "npm network config": remote direct (default, direct internet access) or SSH reverse tunnel through the local network.
@@ -93,7 +93,7 @@ DeepSeek Harness 的远程工作区插件（v0.1）：远端为运行时、本�
 
 ### 当前版本（v0.1）已实现
 
-- **远程工作区页**（页签：工作区 / 远程插件 / 操作日志 / 设置）：只维护主机（`~/.ssh/config` 自动读取 + 手动登记；**Windows 本机自动发现 WSL 分发版**，见下文「WSL 远端」），不维护本地工作区登记；一键连接/断开/停止远端运行时；连接后在主机卡片中显示远端 DSH 已有的工作区（读取远端 `$DSH_HOME/storages/workspace.json`），可直接打开远端窗口；每台主机可通过「配置...」按钮配置该主机的模型凭据来源与「npm 网络配置」（远端直装（默认）/ 隧道到本地网络）及可选 npm 镜像源；操作步骤与实时日志在「操作日志」页签展示。
+- **远程工作区页**（页签：工作区 / 远程插件 / 操作日志 / 设置）：只维护主机（`~/.ssh/config` 自动读取 + 手动登记；**Windows 本机自动发现 WSL 分发版**，见下文「WSL 远端」），不维护本地工作区登记；一键连接/断开/停止远端运行时；连接后在主机卡片中显示远端 DSH 已有的工作区（读取远端 `$DSH_HOME/storages/workspace.json`），可直接打开远端窗口；每台主机可通过「配置...」按钮配置该主机的模型凭据来源与「npm 网络配置」（远端直装（默认）/ 隧道到本地网络）及可选 npm 镜像源；主机支持从列表隐藏并通过「显示已隐藏的主机」重新显示；操作步骤与实时日志在「操作日志」页签展示。
 - **远端运行时（隔离托管根，对标 VS Code Server）**：
   - 全部落在远端 `~/.dsh-remote-workspace/`：`runtime/`（Node + `@deepseek-ai/dsh` + pnpm）、`home/`（独立 `DSH_HOME` 与托管 profile `remote`）、`agents/`、`run/`、`logs/`、`uploads/`、`backups/`；
   - 不读写远端原生 `~/.dsh`；远端无兼容 Node 时自动下载 Node 24.22.3（nodejs.org / npmmirror），再用 npm 安装与本地版本一致的 DSH；运行时安装与插件安装共用主机级「npm 网络配置」：默认远端直装（直接访问外网），也可按主机切换为经 SSH 反向隧道走本地网络；

@@ -65,6 +65,7 @@ export function RemotePluginsView(props: {
 }): ReactElement {
   const t = useI18n()
   const { view } = props
+  const machines = useMemo(() => view.machines.filter((item) => item.hidden !== true), [view.machines])
   const settings = props.view.settings
   const [machineId, setMachineId] = useState('')
   const [data, setData] = useState<RemotePluginsViewData | undefined>()
@@ -74,14 +75,14 @@ export function RemotePluginsView(props: {
   const [dialog, setDialog] = useState<{ items: PlanDialogItem[] } | undefined>()
 
   useEffect(() => {
-    if (view.machines.length === 0) return
-    if (machineId === '' || !view.machines.some((machine) => machine.id === machineId)) {
-      const connected = view.machines.find((machine) => machine.status.state === 'connected')
-      setMachineId((connected ?? view.machines[0])!.id)
+    if (machines.length === 0) return
+    if (machineId === '' || !machines.some((machine) => machine.id === machineId)) {
+      const connected = machines.find((machine) => machine.status.state === 'connected')
+      setMachineId((connected ?? machines[0])!.id)
     }
-  }, [view.machines, machineId])
+  }, [machines, machineId])
 
-  const machine = view.machines.find((item) => item.id === machineId)
+  const machine = machines.find((item) => item.id === machineId)
   const connectivity = machine?.status.state
   const connected = connectivity === 'connected'
   const busy = props.busyMachineId !== undefined && props.busyMachineId === machineId
@@ -226,9 +227,9 @@ export function RemotePluginsView(props: {
       <div className="drw-toolbar">
         <label className="drw-hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           {t('plugins.targetMachine')}
-          <select className="drw-select" style={{ width: 'auto', minWidth: 220 }} value={machineId} onChange={(event) => setMachineId(event.target.value)} disabled={view.machines.length === 0}>
-            {view.machines.length === 0 && <option value="">{t('plugins.noMachinesOption')}</option>}
-            {view.machines.map((item) => (
+          <select className="drw-select" style={{ width: 'auto', minWidth: 220 }} value={machineId} onChange={(event) => setMachineId(event.target.value)} disabled={machines.length === 0}>
+            {machines.length === 0 && <option value="">{t('plugins.noMachinesOption')}</option>}
+            {machines.map((item) => (
               <option value={item.id} key={item.id}>
                 {t('plugins.machineOption', {
                   name: item.name,
@@ -278,7 +279,7 @@ export function RemotePluginsView(props: {
       </div>
 
       <div className="drw-page-scroll">
-      {view.machines.length === 0 && <div className="drw-empty">{t('plugins.noMachines')}</div>}
+      {machines.length === 0 && <div className="drw-empty">{t('plugins.noMachines')}</div>}
 
       {machine !== undefined && !connected && (
         <div className="drw-panel">

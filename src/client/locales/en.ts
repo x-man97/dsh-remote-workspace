@@ -77,10 +77,16 @@ export const en: Record<keyof typeof zh, string> = {
     'Local DSH {version} · manage hosts only, remote workspaces appear after connecting · isolated root ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
     'No hosts yet. On Windows, local WSL distributions (experimental) are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
+  'workspaces.hiddenExpand': 'Show hidden hosts ({count})',
+  'workspaces.hiddenCollapse': 'Collapse hidden hosts ({count})',
+  'workspaces.allHidden': 'All hosts are hidden ({count}); use the button below to show them again.',
 
   'machine.manual': 'Manual',
   'machine.wslBadge': 'WSL (Experimental)',
   'machine.wslMeta': 'WSL · {distro}',
+  'machine.hide': 'Hide',
+  'machine.show': 'Show',
+  'machine.hiddenBadge': 'Hidden',
   'machine.tabOpen': 'Remote tab open',
   'machine.localToRemote': 'local 127.0.0.1:{local} → remote {remote}',
   'machine.identityFile': 'key {file}',

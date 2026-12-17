@@ -51,6 +51,8 @@ export interface MachineInfo {
   installNetwork: InstallNetwork
   npmRegistry?: string
   credentialMode: CredentialMode
+  /** Hidden from the host list; the host remains usable and can be shown again. */
+  hidden?: boolean
 }
 
 export interface RemoteWorkspaceInfo {

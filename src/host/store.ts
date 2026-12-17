@@ -60,6 +60,15 @@ export interface LocalStore {
   ports: JsonFile<Record<string, number>>
   proxyPorts: JsonFile<Record<string, number>>
   credentialPorts: JsonFile<Record<string, number>>
+  hiddenHosts: JsonFile<string[]>
+}
+
+function normalizeHiddenHosts(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const ids = raw
+    .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    .map((item) => item.trim())
+  return [...new Set(ids)]
 }
 
 function asArray<T>(raw: unknown): T[] {
@@ -157,6 +166,7 @@ export function createLocalStore(dataDir: string): LocalStore {
             )
           : {},
     ),
+    hiddenHosts: new JsonFile<string[]>(join(dataDir, 'hidden-hosts.json'), () => [], normalizeHiddenHosts),
   }
 }
 
