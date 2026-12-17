@@ -87,7 +87,13 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
       path: `${ROUTE_PREFIX}/credentials/status`,
       methods: ['GET'],
       requestBody: 'buffered',
-      fetch: handler(async (_request, _body, t) => service.getCredentialStatus(t)),
+      fetch: handler(async (request, _body, t) => {
+        const mode = new URL(request.url).searchParams.get('mode')
+        return service.getCredentialStatus(
+          t,
+          mode === 'local-env' || mode === 'local-proxy' || mode === 'remote-native' ? mode : undefined,
+        )
+      }),
     },
     {
       path: `${ROUTE_PREFIX}/machines`,

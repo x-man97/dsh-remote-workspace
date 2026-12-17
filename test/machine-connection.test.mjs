@@ -184,6 +184,37 @@ test('per-machine custom environment variables are validated, persisted and clea
   }
 })
 
+test('credential status distinguishes local-env (API key only) from local-proxy (account sign-in usable)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-cred-status-'))
+  const t = createTranslator('en')
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    await writeFile(
+      join(root, 'home', '.credentials.yaml'),
+      `version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: dsh-account-token
+      issuer: https://platform.deepseek.com
+`,
+    )
+    const service = serviceFor(root)
+    const localEnv = service.getCredentialStatus(t, 'local-env')
+    assert.equal(localEnv.available, false, 'local-env cannot use the account sign-in token')
+    assert.equal(localEnv.accountAvailable, true)
+    const localProxy = service.getCredentialStatus(t, 'local-proxy')
+    assert.equal(localProxy.available, true)
+    assert.equal(localProxy.kind, 'account')
+    assert.match(localProxy.source ?? '', /account sign-in/i)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('updateMachineConnection edits manual host fields and write-only password', async () => {
   const root = await mkdtemp(join(tmpdir(), 'drw-conn-edit-'))
   const t = createTranslator('en')

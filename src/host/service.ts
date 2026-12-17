@@ -30,6 +30,8 @@ import type {
 } from '../shared/types.js'
 import { DEFAULT_CREDENTIAL_MODE } from '../shared/types.js'
 import {
+  resolveLocalCredentialValue,
+  resolveLocalDeepSeekAccount,
   resolveLocalDeepSeekCredential,
   resolveLocalDeepSeekUpstream,
   type DeepSeekCredentialSource,
@@ -185,10 +187,30 @@ export class RemoteWorkspaceService {
     return next
   }
 
-  getCredentialStatus(t: Translator): CredentialStatus {
-    const credential = resolveLocalDeepSeekCredential(this.paths.localHome, this.deepSeekPreference())
+  getCredentialStatus(t: Translator, mode?: CredentialMode): CredentialStatus {
     const modelProviders = this.localModelProviders().map((provider) => provider.id)
     const providerInfo = modelProviders.length > 0 ? { modelProviders } : {}
+    if (mode === 'local-env') {
+      // Environment variable injection can only carry an API key, never the account sign-in token.
+      const apiKey = resolveLocalCredentialValue(this.paths.localHome, 'DEEPSEEK_API_KEY')
+      if (apiKey === undefined) {
+        const accountAvailable = resolveLocalDeepSeekAccount(this.paths.localHome) !== undefined
+        return {
+          provider: 'DeepSeek',
+          available: false,
+          ...(accountAvailable ? { accountAvailable: true } : {}),
+          ...providerInfo,
+        }
+      }
+      return {
+        provider: 'DeepSeek',
+        available: true,
+        kind: 'api-key',
+        source: t(CREDENTIAL_SOURCE_KEYS[apiKey.source]),
+        ...providerInfo,
+      }
+    }
+    const credential = resolveLocalDeepSeekCredential(this.paths.localHome, this.deepSeekPreference())
     if (credential === undefined) return { provider: 'DeepSeek', available: false, ...providerInfo }
     return {
       provider: 'DeepSeek',

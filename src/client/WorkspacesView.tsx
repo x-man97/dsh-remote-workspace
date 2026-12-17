@@ -92,7 +92,7 @@ function MachineOptionsFields(props: {
     }
     let cancelled = false
     setCredentialStatus(undefined)
-    apiGet<CredentialStatus>('/credentials/status')
+    apiGet<CredentialStatus>(`/credentials/status?mode=${encodeURIComponent(value.credentialMode)}`)
       .then((status) => {
         if (!cancelled) setCredentialStatus(status)
       })
@@ -165,7 +165,9 @@ function MachineOptionsFields(props: {
             <span
               className="drw-hint"
               style={
-                credentialStatus !== undefined && !credentialStatus.available && modelProviders.length === 0
+                credentialStatus !== undefined &&
+                !credentialStatus.available &&
+                (modelProviders.length === 0 || credentialStatus.accountAvailable === true)
                   ? { color: 'var(--drw-danger)' }
                   : undefined
               }
@@ -177,9 +179,11 @@ function MachineOptionsFields(props: {
                       provider: credentialStatus.provider,
                       source: credentialStatus.source ?? '',
                     })
-                  : modelProviders.length > 0
-                    ? t('settings.credentials.deepseekMissingWithProviders')
-                    : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
+                  : credentialStatus.accountAvailable === true
+                    ? t('settings.credentials.accountNeedsProxy', { provider: credentialStatus.provider })
+                    : modelProviders.length > 0
+                      ? t('settings.credentials.deepseekMissingWithProviders')
+                      : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
             </span>
             {modelProviders.length > 0 && (
               <span className="drw-hint">

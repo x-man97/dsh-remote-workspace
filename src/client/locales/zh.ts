@@ -230,6 +230,8 @@ export const zh = {
     '反向隧道把远端模型请求转发回本机凭据代理：DeepSeek 请求按本机凭据注入真实 API Key 或 DeepSeek 账号 token（按本地默认模型路由选择，无 API Key 时自动使用本地账号登录），本地已配置的第三方模型提供商（llm-pi-ai，需声明 baseURL）经代理转发并注入对应协议的真实密钥；真实凭据不出本机，远端只保留占位凭据与重定向后的 baseURL；同时把本地默认模型选择同步到远端 profile（账号路由映射为 deepseek-official）；需保持本地 DSH 运行，断开隧道后远端模型调用失败；修改后下次连接生效。',
   'settings.credentials.accountUnsupported':
     '注意：本地环境变量注入仅支持 API Key，不支持 DeepSeek 账号登录；使用账号登录请选择「本地凭据代理」。',
+  'settings.credentials.accountNeedsProxy':
+    '{provider} 本机凭据：不可用（本地环境变量注入仅支持 API Key；检测到本机已登录 DeepSeek 账号，请改用「本地凭据代理」或配置 DEEPSEEK_API_KEY）',
   'settings.credentials.statusLoading': '正在检查本机凭据…',
   'settings.credentials.available': '{provider} 本机凭据：可用（来源：{source}）',
   'settings.credentials.unavailable':

@@ -98,6 +98,8 @@ export interface CredentialStatus {
   available: boolean
   kind?: 'api-key' | 'account'
   source?: string
+  /** A local DeepSeek account sign-in exists even though it cannot be used by the requested mode (local-env). */
+  accountAvailable?: boolean
   /** Locally configured third-party model provider ids (`llm-pi-ai`), proxied or injected by credential mode. */
   modelProviders?: string[]
 }
