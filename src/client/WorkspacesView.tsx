@@ -506,9 +506,11 @@ function ConfigDialog(props: {
 export function WorkspacesView(props: {
   view: MachineStateView
   busyMachineId?: string
+  interruptibleMachineId?: string
   refreshTick: number
   onRefresh: () => void
   onConnect: (machineId: string) => void
+  onAbortConnect: (machineId: string) => void
   onDisconnect: (machineId: string) => void
   onStopRuntime: (machineId: string) => void
   onOpen: (machine: MachineInfo) => void
@@ -703,9 +705,16 @@ export function WorkspacesView(props: {
                 </button>
               </>
             ) : (
-              <button className="drw-btn drw-btn-primary" onClick={() => props.onConnect(machine.id)} disabled={busy}>
-                {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
-              </button>
+              <>
+                <button className="drw-btn drw-btn-primary" onClick={() => props.onConnect(machine.id)} disabled={busy}>
+                  {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
+                </button>
+                {props.interruptibleMachineId === machine.id && (
+                  <button className="drw-btn drw-btn-danger" onClick={() => props.onAbortConnect(machine.id)}>
+                    {t('common.abort')}
+                  </button>
+                )}
+              </>
             )}
             <button className="drw-btn drw-btn-sm" onClick={() => setConfigDialogId(machine.id)} disabled={busy}>
               {t('machine.configButton')}

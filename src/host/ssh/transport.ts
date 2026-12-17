@@ -165,6 +165,8 @@ export class SshTransport implements RemoteTransport {
       knownHosts: Record<string, string>
       onNewHostKey?: (fingerprint: string) => void
       timeoutMs?: number
+      /** Aborting rejects the pending connect and closes the socket. */
+      signal?: AbortSignal
       t: Translator
     },
   ): Promise<SshTransport> {
@@ -175,9 +177,17 @@ export class SshTransport implements RemoteTransport {
       const authority = `${target.host}:${target.port}`
       let observedFingerprint: string | undefined
       let settled = false
+      const signal = options.signal
+      const cleanupSignal = (): void => {
+        signal?.removeEventListener('abort', onAbort)
+      }
+      function onAbort(): void {
+        fail(new Error(options.t('ssh.error.aborted', { authority })))
+      }
       const fail = (error: Error): void => {
         if (settled) return
         settled = true
+        cleanupSignal()
         try {
           conn.end()
         } catch {
@@ -185,6 +195,11 @@ export class SshTransport implements RemoteTransport {
         }
         reject(error)
       }
+      if (signal?.aborted === true) {
+        fail(new Error(options.t('ssh.error.aborted', { authority })))
+        return
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
       const config: ConnectConfig = {
         host: target.host,
         port: target.port,
@@ -215,12 +230,15 @@ export class SshTransport implements RemoteTransport {
       conn.once('ready', () => {
         if (settled) return
         settled = true
+        cleanupSignal()
         if (observedFingerprint !== undefined && options.knownHosts[authority] === undefined) {
           options.onNewHostKey?.(observedFingerprint)
         }
         resolve(new SshTransport(conn, target, options.t))
       })
-      conn.once('error', (error: Error) => {
+      // Persistent listener: tearing down a half-open connect emits more than one error event
+      // ("Timed out while waiting for handshake" then "Connection lost before handshake").
+      conn.on('error', (error: Error) => {
         const text = /host.*verif|hash mismatch/i.test(error.message)
           ? options.t('ssh.error.hostKeyMismatch', { authority })
           : options.t('ssh.error.connectFailed', {

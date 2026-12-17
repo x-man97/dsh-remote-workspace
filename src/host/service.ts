@@ -790,9 +790,9 @@ export class RemoteWorkspaceService {
     this.store.ports.save(ports)
   }
 
-  private async connectTransport(machine: MachineInfo, t: Translator): Promise<RemoteTransport> {
+  private async connectTransport(machine: MachineInfo, t: Translator, signal?: AbortSignal): Promise<RemoteTransport> {
     if (machine.source === 'wsl') {
-      return WslTransport.connect(machine.distro ?? machine.name, t)
+      return WslTransport.connect(machine.distro ?? machine.name, t, signal)
     }
     const knownHosts = this.store.knownHosts.load()
     const password = this.store.machineSecrets.load()[machine.id]?.password
@@ -807,6 +807,7 @@ export class RemoteWorkspaceService {
       {
         knownHosts,
         t,
+        ...(signal === undefined ? {} : { signal }),
         onNewHostKey: (fingerprint) => {
           const next = this.store.knownHosts.load()
           next[`${machine.host}:${machine.port}`] = fingerprint
@@ -818,6 +819,10 @@ export class RemoteWorkspaceService {
 
   private async ensureConnected(machineId: string, op: OperationHandle | undefined, t: Translator): Promise<MachineSession> {
     const machine = this.resolveMachine(machineId, t)
+    const throwIfAborted = (): void => {
+      if (op?.signal.aborted === true) throw new ServiceError('ABORTED', t('connect.error.aborted'))
+    }
+    throwIfAborted()
     const existing = this.sessions.get(machineId)
     if (
       existing !== undefined &&
@@ -855,8 +860,10 @@ export class RemoteWorkspaceService {
     let remoteCredentialPort: number | undefined
     try {
       op?.step(stepSsh ?? '', 'running')
-      transport = await this.connectTransport(machine, t)
+      throwIfAborted()
+      transport = await this.connectTransport(machine, t, op?.signal)
       session.transport = transport
+      throwIfAborted()
       if (isWsl) {
         const distro = machine.distro ?? machine.name
         op?.step(stepSsh ?? '', 'done', `WSL · ${distro}`)
@@ -867,12 +874,14 @@ export class RemoteWorkspaceService {
       }
 
       const homeResult = await transport.exec('echo "$HOME"', { timeoutMs: 15000 })
+      throwIfAborted()
       const remoteHome = homeResult.stdout.trim()
       if (!remoteHome.startsWith('/')) throw new Error(t('error.remoteHome', { output: remoteHome.slice(0, 120) }))
       session.remoteHome = remoteHome
       const dshVersion = settings.dshVersionOverride || this.paths.dshVersion
       const rpaths = resolveRemotePaths(remoteHome, settings, dshVersion)
       const probe = await probeRemote(transport, t)
+      throwIfAborted()
       op?.log(
         probe.systemNode === undefined
           ? t('connect.log.envNoNode', { os: probe.os, arch: probe.arch })
@@ -885,10 +894,12 @@ export class RemoteWorkspaceService {
         const relayNode = await ensureNode(transport, rpaths, probe, {
           localDownload: machineCfg.installNetwork === 'tunnel' || !probe.hasCurl,
           ...(machineCfg.nodeMirror === '' ? {} : { nodeMirror: machineCfg.nodeMirror }),
+          ...(op === undefined ? {} : { signal: op.signal }),
           log: (line) => op?.log(line),
           logReuse: false,
           t,
         })
+        throwIfAborted()
         transport.configureRelay?.({
           nodePath: relayNode.nodePath,
           scriptPath: posix.join(rpaths.runDir, 'wsl-relay.cjs'),
@@ -905,6 +916,7 @@ export class RemoteWorkspaceService {
         expectedProxyPort = await proxyTunnel.start()
         this.savePreferredProxyPort(machineId, expectedProxyPort)
         session.proxyTunnel = proxyTunnel
+        throwIfAborted()
         op?.log(t('connect.log.networkTunnel', { port: expectedProxyPort }))
         op?.step(stepNetwork ?? '', 'done', t('connect.detail.networkTunnel', { port: expectedProxyPort }))
       } else {
@@ -928,6 +940,7 @@ export class RemoteWorkspaceService {
         this.savePreferredCredentialPort(machineId, remoteCredentialPort)
         session.credentialProxy = credentialProxy
         session.credentialForward = credentialForward
+        throwIfAborted()
         if (resolved !== undefined) {
           op?.log(t('connect.log.credentialSource', { source: t(CREDENTIAL_SOURCE_KEYS[resolved.source]) }))
         }
@@ -941,15 +954,19 @@ export class RemoteWorkspaceService {
 
       op?.step(stepProvision ?? '', 'running')
       this.setStatus(session, 'provisioning')
+      throwIfAborted()
       const runtime = await ensureRuntime(transport, rpaths, probe, {
         pnpmVersion: this.paths.pnpmVersion,
         t,
         ...(expectedProxyPort === undefined ? {} : { proxyUrl: `http://127.0.0.1:${expectedProxyPort}` }),
         ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
         ...(machineCfg.nodeMirror === '' ? {} : { nodeMirror: machineCfg.nodeMirror }),
+        ...(op === undefined ? {} : { signal: op.signal }),
         log: (line) => op?.log(line),
       })
+      throwIfAborted()
       await ensureProfile(transport, rpaths, runtime, (line) => op?.log(line), t)
+      throwIfAborted()
       if (session.proxyTunnel !== undefined) {
         op?.log(t('connect.log.proxyHitsProvision', { count: session.proxyTunnel.hits }))
       }
@@ -962,6 +979,7 @@ export class RemoteWorkspaceService {
         (line) => op?.log(line),
         t,
       )
+      throwIfAborted()
       session.runtime = runtime
       session.paths = rpaths
       op?.step(
@@ -975,6 +993,7 @@ export class RemoteWorkspaceService {
 
       op?.step(stepStart ?? '', 'running')
       this.setStatus(session, 'starting')
+      throwIfAborted()
       const localPort = await this.getLocalPort(machineId, t)
       let run = await readRunInfo(transport, rpaths)
       let reused = false
@@ -1019,6 +1038,7 @@ export class RemoteWorkspaceService {
           await transport.exec(`rm -f ${files}`, { timeoutMs: 15000 }).catch(() => undefined)
         }
       }
+      throwIfAborted()
       if (!reused || run === undefined) {
         const proxyCredential =
           credentialForward === undefined
@@ -1040,6 +1060,7 @@ export class RemoteWorkspaceService {
           ...(expectedProxyPort === undefined ? {} : { proxyPort: expectedProxyPort }),
           ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
           credentialMode: machineCfg.credentialMode,
+          ...(op === undefined ? {} : { signal: op.signal }),
           ...(proxyCredential === undefined
             ? {}
             : {
@@ -1049,6 +1070,7 @@ export class RemoteWorkspaceService {
           log: (line) => op?.log(line),
         })
       }
+      throwIfAborted()
       session.run = run
       op?.step(stepStart ?? '', 'done', t('connect.detail.started', { pid: run.pid, port: run.remotePort }))
 
@@ -1071,7 +1093,9 @@ export class RemoteWorkspaceService {
         throw error
       }
       session.tunnel = tunnel
+      throwIfAborted()
       const api = await RemoteApi.connect(localPort, run.token, t)
+      throwIfAborted()
       session.api = api
       this.setStatus(session, 'connected', undefined, {
         localPort,
@@ -1115,6 +1139,16 @@ export class RemoteWorkspaceService {
       },
       t,
     )
+  }
+
+  /** Interrupt an in-flight connect and tear down whatever it has already set up. */
+  abortConnect(machineId: string, t: Translator): boolean {
+    this.resolveMachine(machineId, t)
+    const opId = this.ops.findRunning('connect', machineId)
+    if (opId === undefined) return false
+    this.ops.abort(opId, t('connect.error.aborted'))
+    this.disconnect(machineId)
+    return true
   }
 
   disconnect(machineId: string): void {

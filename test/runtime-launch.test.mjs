@@ -354,6 +354,38 @@ test('ensureNode downloads from the configured mirror instead of the built-in so
   assert.ok(mirrored.lines.some((line) => line.includes('source https://mirror.example.com/node/')))
 })
 
+test('startRuntime stops polling, kills the launched process and records nothing when aborted', async () => {
+  const paths = makePaths('/remote/abort')
+  const rt = makeRuntime('/remote/abort')
+  const transport = new FakeTransport('ssh')
+  transport.files.set(paths.logFile, 'still starting...\n')
+  let launch = true
+  transport.execHandler = async (command) => {
+    if (launch) {
+      launch = false
+      return { code: 0, stdout: 'PID=4321\n', stderr: '', timedOut: false }
+    }
+    if (/^kill -0 4321/.test(command)) return { code: 0, stdout: 'YES\n', stderr: '', timedOut: false }
+    return { code: 0, stdout: '', stderr: '', timedOut: false }
+  }
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(), 20)
+  await assert.rejects(
+    startRuntime(transport, paths, rt, 50570, {
+      log: () => {},
+      startupTimeoutMs: 5000,
+      pollIntervalMs: 10,
+      signal: controller.signal,
+      t: en,
+    }),
+    /aborted/i,
+  )
+  const cleanup = transport.execCalls.find((call) => call.command.includes('kill -TERM 4321'))
+  assert.ok(cleanup, 'the launched process should be cleaned up on abort')
+  assert.match(cleanup.command, /rm -f '\/remote\/abort\/run\/remote\.json'/)
+  assert.equal(transport.writes.length, 0)
+})
+
 test('stopRuntime kills the recorded PID and removes run/remote.json and pidfile', async () => {
   const paths = makePaths('/remote/wsl')
   const transport = new FakeTransport('wsl')

@@ -8,6 +8,7 @@ export const zh = {
   'common.retry': '重试',
   'common.connect': '连接',
   'common.connecting': '连接中…',
+  'common.abort': '中断',
   'common.disconnect': '断开',
   'common.open': '打开',
   'common.remove': '移除',

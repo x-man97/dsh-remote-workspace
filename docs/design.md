@@ -528,6 +528,7 @@ flowchart TD
 - **npm 镜像源**（同一主机配置 `npmRegistry`，可选，须为 http(s) URL，留空用官方默认）：运行时安装阶段以 `npm_config_registry` 环境变量 + `--registry` 参数传给 npm；远端 DSH 启动时注入 `npm_config_registry` 环境变量，插件安装（pnpm inspect/install）继承该变量走同一镜像源；运行实例 `run.json` 记录 `npmRegistry`，与主机配置不一致时下次连接自动重启远端运行时。
 - **Node 下载源**（同一主机配置 `nodeMirror`，可选，须为 http(s) URL，留空用内置源）：镜像基地址，保持 Node dist 目录结构 `<base>/v<version>/<file>`（如 `https://npmmirror.com/mirrors/node`）；`ensureNode` 按 `nodeDownloadUrls()` 生成候选 URL，配置 `nodeMirror` 后仅使用该镜像（替代内置的 `nodejs.org/dist` 与 `npmmirror.com/mirrors/node` 两级回退）；远端 curl 与隧道/WSL 的本地下载上传两条路径共用同一候选列表，连接日志打印生效的下载源。该配置只影响 Node 补齐下载，不参与运行实例复用判定。
 - 连接流程：SSH → 准备 npm 网络配置（直装或反向隧道）→ 准备远端运行时（确保 Node；通过选定网络方式下载 Node、npm 安装 DSH+pnpm；初始化托管 profile）→ 启动远端 DSH（注入代理环境）→ 本地隧道与认证。
+- 连接可中断：进行中的 connect 操作可通过 `POST /connect/abort`（主机卡片「中断」按钮）中止。`OperationManager` 为每个操作维护 `AbortController`，中止时把快照标记为 `error`/`errorCode=ABORTED` 并触发信号；服务端随即 `disconnect` 关闭已建立的传输与隧道。`SshTransport.connect`（信号直接拒绝握手）、`ensureNode` 的本机下载（`AbortSignal.any` 取消 fetch）、`ensureRuntime` 与 `startRuntime` 的就绪轮询均响应中止信号并清理已启动的远端进程。
 - 远端 `inspect` 预检失败（`not-a-bundle`、`not-found`、`network` 等）在执行阶段报出；构建脚本审批与 `restart-required` 处理不变。
 
 ### 7.3 Plan → Preview → Apply

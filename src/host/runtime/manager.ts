@@ -148,6 +148,8 @@ export interface EnsureNodeOptions {
   localDownload?: boolean
   /** Set false to suppress "reuse Node" logs (early relay-node preparation for WSL). */
   logReuse?: boolean
+  /** Aborting interrupts the download (including the local-download path). */
+  signal?: AbortSignal
 }
 
 /** Download candidates for the Node archive; a configured mirror replaces the built-in sources. */
@@ -157,8 +159,15 @@ export function nodeDownloadUrls(version: string, file: string, mirror?: string)
   return [`https://nodejs.org/dist/v${version}/${file}`, `https://npmmirror.com/mirrors/node/v${version}/${file}`]
 }
 
-async function downloadArchiveLocally(url: string, dest: string, timeoutMs: number): Promise<void> {
-  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) })
+async function downloadArchiveLocally(
+  url: string,
+  dest: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const combined = signal === undefined ? timeout : AbortSignal.any([timeout, signal])
+  const response = await fetch(url, { redirect: 'follow', signal: combined })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   writeFileSync(dest, Buffer.from(await response.arrayBuffer()))
 }
@@ -171,6 +180,11 @@ export async function ensureNode(
   options: EnsureNodeOptions,
 ): Promise<NodeRuntime> {
   const { t } = options
+  const signal = options.signal
+  const throwIfAborted = (): void => {
+    if (signal?.aborted === true) throw new Error(t('connect.error.aborted'))
+  }
+  throwIfAborted()
   const satisfies = nodeSatisfies()
   const proxyUrl = options.proxyUrl
   const netLabel = proxyUrl === undefined ? t('network.direct') : t('runtime.net.viaTunnel')
@@ -235,14 +249,16 @@ export async function ensureNode(
         let lastError: unknown
         let downloaded = false
         for (const url of urls) {
+          throwIfAborted()
           try {
-            await downloadArchiveLocally(url, localArchive, 420000)
+            await downloadArchiveLocally(url, localArchive, 420000, signal)
             downloaded = true
             break
           } catch (error) {
             lastError = error
           }
         }
+        throwIfAborted()
         if (!downloaded) {
           throw new Error(
             t('runtime.error.downloadNodeFailed', {
@@ -305,10 +321,14 @@ export async function ensureRuntime(
     proxyUrl?: string
     npmRegistry?: string
     nodeMirror?: string
+    signal?: AbortSignal
     t: Translator
   },
 ): Promise<RemoteRuntime> {
   const { t } = options
+  const throwIfAborted = (): void => {
+    if (options.signal?.aborted === true) throw new Error(t('connect.error.aborted'))
+  }
   const proxyUrl = options.proxyUrl
   const netLabel = proxyUrl === undefined ? t('network.direct') : t('runtime.net.viaTunnel')
   const registry = options.npmRegistry?.trim() ?? ''
@@ -335,10 +355,12 @@ export async function ensureRuntime(
     ...(proxyUrl === undefined ? {} : { proxyUrl }),
     ...(options.npmRegistry === undefined ? {} : { npmRegistry: options.npmRegistry }),
     ...(options.nodeMirror === undefined ? {} : { nodeMirror: options.nodeMirror }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(transport.kind === 'wsl' && !probe.hasCurl ? { localDownload: true } : {}),
     log: options.log,
     t,
   })
+  throwIfAborted()
   const { nodePath, nodeBinDir, npmCommand } = node
 
   const appDir = posix.join(paths.runtimeDir, `dsh-${paths.dshVersion}`)
@@ -352,6 +374,7 @@ export async function ensureRuntime(
     { timeoutMs: 30000 },
   )
   if (!checkApp.stdout.includes('OK')) {
+    throwIfAborted()
     options.log(
       t('runtime.log.installDsh', {
         version: paths.dshVersion,
@@ -658,10 +681,17 @@ export async function startRuntime(
     credentialMode?: CredentialMode
     credentialProxyPort?: number
     credentialPlaceholderToken?: string
+    /** Aborting the wait stops polling and kills the launched runtime process. */
+    signal?: AbortSignal
     t: Translator
   },
 ): Promise<RunInfo> {
   const { t } = options
+  const signal = options.signal
+  const throwIfAborted = (): void => {
+    if (signal?.aborted === true) throw new Error(t('connect.error.aborted'))
+  }
+  throwIfAborted()
   const extraEnv = options.extraEnv ?? {}
   const pollIntervalMs = options.pollIntervalMs ?? 1200
   const pidFile =
@@ -682,6 +712,7 @@ export async function startRuntime(
   if (pidFile !== undefined) {
     await transport.exec(`rm -f ${shq(pidFile)}`, { timeoutMs: 15000 }).catch(() => undefined)
   }
+  throwIfAborted()
 
   const timeoutMs = options.startupTimeoutMs ?? 180000
   const deadline = Date.now() + timeoutMs
@@ -690,7 +721,9 @@ export async function startRuntime(
   try {
     const sftp = await transport.sftp()
     while (Date.now() < deadline) {
+      throwIfAborted()
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+      throwIfAborted()
       let logText = ''
       try {
         logText = (await sftp.readFile(paths.logFile)).toString('utf8')

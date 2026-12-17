@@ -72,6 +72,7 @@ export const en: Record<keyof typeof zh, string> = {
   'connect.detail.started': 'pid={pid} · remote port {port}',
   'connect.detail.tunnel': '127.0.0.1:{local} → remote {remote}',
   'connect.log.connected': 'Connected: the remote runtime executes, local renders',
+  'connect.error.aborted': 'Connection aborted',
 
   'stop.log.stopped': 'Remote runtime stopped',
   'stop.log.none': 'No running managed instance on the remote',
@@ -156,6 +157,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   'ssh.error.hostKeyMismatch': 'SSH host key mismatch ({authority}); connection aborted',
   'ssh.error.connectFailed': 'SSH connection failed ({target}): {message}',
+  'ssh.error.aborted': 'SSH connection aborted ({authority})',
   'ssh.error.closed': 'SSH connection closed ({authority})',
   'ssh.error.execFailed': 'SSH exec failed: {message}',
   'ssh.error.streamError': 'SSH exec stream error: {message}',

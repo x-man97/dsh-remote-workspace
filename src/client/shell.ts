@@ -166,10 +166,15 @@ export async function connectMachine(machineId: string, wait: boolean): Promise<
   return undefined
 }
 
-export function connectMachineInBackground(machineId: string): void {
-  void connectMachine(machineId, false).catch((error: unknown) =>
-    shellToast(t('shell.connectFailed', { message: messageOf(error) })),
-  )
+export function connectMachineInBackground(
+  machineId: string,
+  onDone?: (snap: OperationSnapshot) => void,
+): void {
+  void connectMachine(machineId, true)
+    .then((snap) => {
+      if (snap !== undefined) onDone?.(snap)
+    })
+    .catch((error: unknown) => shellToast(t('shell.connectFailed', { message: messageOf(error) })))
 }
 
 export function stopMachineRuntime(machineId: string): void {

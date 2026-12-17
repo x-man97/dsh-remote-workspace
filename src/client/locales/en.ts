@@ -10,6 +10,7 @@ export const en: Record<keyof typeof zh, string> = {
   'common.retry': 'Retry',
   'common.connect': 'Connect',
   'common.connecting': 'Connecting…',
+  'common.abort': 'Abort',
   'common.disconnect': 'Disconnect',
   'common.open': 'Open',
   'common.remove': 'Remove',

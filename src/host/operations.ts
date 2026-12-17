@@ -4,6 +4,8 @@ import type { Translator } from './i18n.js'
 export interface OperationHandle {
   readonly opId: string
   readonly snapshot: OperationSnapshot
+  /** Aborted when the operation is cancelled (e.g. interrupting an in-flight connect). */
+  readonly signal: AbortSignal
   addStep(label: string): string
   step(id: string, state: OpStep['state'], detail?: string): void
   log(line: string): void
@@ -21,6 +23,7 @@ function errorCodeOf(error: unknown): string | undefined {
 
 export class OperationManager {
   private readonly operations = new Map<string, OperationSnapshot>()
+  private readonly controllers = new Map<string, AbortController>()
   private counter = 0
 
   start(
@@ -44,9 +47,12 @@ export class OperationManager {
     }
     this.operations.set(opId, snapshot)
     this.prune()
+    const controller = new AbortController()
+    this.controllers.set(opId, controller)
     const handle: OperationHandle = {
       opId,
       snapshot,
+      signal: controller.signal,
       addStep(label: string): string {
         const id = `s${snapshot.steps.length + 1}`
         snapshot.steps.push({ id, label, state: 'pending' })
@@ -82,6 +88,8 @@ export class OperationManager {
         if (snapshot.state === 'running') handle.finish(result)
       } catch (error) {
         if (snapshot.state === 'running') handle.fail(error)
+      } finally {
+        this.controllers.delete(opId)
       }
     })()
     return opId
@@ -89,6 +97,26 @@ export class OperationManager {
 
   get(opId: string): OperationSnapshot | undefined {
     return this.operations.get(opId)
+  }
+
+  /** Mark a running operation as aborted and trigger its signal so the runner can unwind. */
+  abort(opId: string, message: string): boolean {
+    const snapshot = this.operations.get(opId)
+    if (snapshot === undefined || snapshot.state !== 'running') return false
+    snapshot.state = 'error'
+    snapshot.finishedAt = Date.now()
+    snapshot.error = message
+    snapshot.errorCode = 'ABORTED'
+    this.controllers.get(opId)?.abort()
+    return true
+  }
+
+  /** Find the id of a still-running operation of the given kind for a machine. */
+  findRunning(kind: OperationSnapshot['kind'], machineId: string): string | undefined {
+    for (const op of this.operations.values()) {
+      if (op.state === 'running' && op.kind === kind && op.machineId === machineId) return op.opId
+    }
+    return undefined
   }
 
   private prune(): void {

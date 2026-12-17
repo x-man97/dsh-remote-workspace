@@ -185,6 +185,14 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
       fetch: handler(async (_request, body, t) => ({ opId: service.connect(requireString(body, 'machineId', t), t) })),
     },
     {
+      path: `${ROUTE_PREFIX}/connect/abort`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({
+        aborted: service.abortConnect(requireString(body, 'machineId', t), t),
+      })),
+    },
+    {
       path: `${ROUTE_PREFIX}/disconnect`,
       methods: ['POST'],
       requestBody: 'buffered',

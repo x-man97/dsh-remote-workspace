@@ -196,16 +196,25 @@ export class WslTransport implements RemoteTransport {
     private readonly t: Translator,
   ) {}
 
-  static async connect(distro: string, t: Translator): Promise<WslTransport> {
+  static async connect(distro: string, t: Translator, signal?: AbortSignal): Promise<WslTransport> {
     const transport = new WslTransport(distro, t)
-    const result = await transport.run('echo "$HOME"', { timeoutMs: 30000 })
-    const home = result.stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
-    if (result.timedOut || result.code !== 0 || !home.startsWith('/')) {
-      const detail = `${result.stderr}\n${result.stdout}`.trim().slice(-400)
-      throw new Error(t('wsl.error.connectFailed', { distro, message: detail || t('common.unknown') }))
+    const onAbort = (): void => {
+      transport.end()
     }
-    transport.homeDir = home
-    return transport
+    if (signal?.aborted === true) throw new Error(t('wsl.error.connectFailed', { distro, message: 'aborted' }))
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      const result = await transport.run('echo "$HOME"', { timeoutMs: 30000 })
+      const home = result.stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
+      if (result.timedOut || result.code !== 0 || !home.startsWith('/')) {
+        const detail = `${result.stderr}\n${result.stdout}`.trim().slice(-400)
+        throw new Error(t('wsl.error.connectFailed', { distro, message: detail || t('common.unknown') }))
+      }
+      transport.homeDir = home
+      return transport
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
   }
 
   get isClosed(): boolean {

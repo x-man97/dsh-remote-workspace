@@ -50,9 +50,20 @@ export function App(): ReactElement {
     void refresh()
   }, [shell.refreshTick, refresh])
 
-  const onConnect = useCallback((machineId: string) => {
-    connectMachineInBackground(machineId)
-  }, [])
+  const onConnect = useCallback(
+    (machineId: string) => {
+      connectMachineInBackground(machineId, (snap) => {
+        if (snap.state !== 'done') return
+        const machine = view?.machines.find((item) => item.id === machineId)
+        if (machine === undefined) return
+        void openRemote(
+          { ...machine, status: { ...machine.status, state: 'connected' } },
+          view?.settings.windowMode ?? 'auto',
+        )
+      })
+    },
+    [view],
+  )
 
   const onDisconnect = useCallback(
     (machineId: string) => {
@@ -101,6 +112,16 @@ export function App(): ReactElement {
   )
 
   const busyMachineId = shell.operation?.state === 'running' ? shell.operation.machineId : undefined
+  const connectingMachineId =
+    shell.operation?.state === 'running' && shell.operation.kind === 'connect' ? shell.operation.machineId : undefined
+  const onAbortConnect = useCallback(
+    (machineId: string) => {
+      void apiPost('/connect/abort', { machineId })
+        .then(() => refresh())
+        .catch((error: unknown) => shellToast(messageOf(error)))
+    },
+    [refresh],
+  )
   const opRunning = shell.operation?.state === 'running'
   const opError = shell.operation?.state === 'error'
 
@@ -198,11 +219,13 @@ export function App(): ReactElement {
         <WorkspacesView
           view={view}
           busyMachineId={busyMachineId}
+          interruptibleMachineId={connectingMachineId}
           refreshTick={shell.refreshTick}
           onRefresh={() => {
             void refresh()
           }}
           onConnect={onConnect}
+          onAbortConnect={onAbortConnect}
           onDisconnect={onDisconnect}
           onStopRuntime={onStopRuntime}
           onOpen={onOpen}

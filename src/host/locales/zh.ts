@@ -70,6 +70,7 @@ export const zh = {
   'connect.detail.started': 'pid={pid} · 远端端口 {port}',
   'connect.detail.tunnel': '127.0.0.1:{local} → 远端 {remote}',
   'connect.log.connected': '已连接：远端运行时为执行端，本地负责渲染',
+  'connect.error.aborted': '连接已中断',
 
   'stop.log.stopped': '远端运行时已停止',
   'stop.log.none': '远端没有运行中的托管实例',
@@ -154,6 +155,7 @@ export const zh = {
 
   'ssh.error.hostKeyMismatch': 'SSH 主机密钥不匹配（{authority}），已中止连接',
   'ssh.error.connectFailed': 'SSH 连接失败（{target}）：{message}',
+  'ssh.error.aborted': 'SSH 连接已中断（{authority}）',
   'ssh.error.closed': 'SSH 连接已关闭（{authority}）',
   'ssh.error.execFailed': 'SSH exec 失败：{message}',
   'ssh.error.streamError': 'SSH exec 流错误：{message}',
