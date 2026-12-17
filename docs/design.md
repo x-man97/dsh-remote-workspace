@@ -283,11 +283,11 @@ stateDiagram-v2
 
 | 模式（设置页选项） | 行为 | 默认 | 阶段 |
 |---|---|---|---|
-| `remote-native` | 远端运行时使用托管 home 自己的凭据：用户在远端窗口的 Models 设置写入 `home/.credentials.yaml`，或启动时注入远端侧自有环境变量 | 默认 | v1 |
-| `local-env` | 启动远端运行时经 SSH exec 注入本地读取到的模型密钥环境变量（只存在远端进程环境，不落盘），界面明确提示；每次重启重新注入 | 可选 | v1 |
+| `remote-native` | 远端运行时使用托管 home 自己的凭据：用户在远端窗口的 Models 设置写入 `home/.credentials.yaml`，或启动时注入远端侧自有环境变量 | 可选 | v1 |
+| `local-env` | 启动远端运行时经 exec 注入本地读取到的模型密钥环境变量（只存在远端进程环境，不落盘），界面明确提示；每次重启重新注入 | 默认 | v1 |
 | `local-proxy` | SSH 反向隧道 + 本机代理把模型请求代理回本地并注入真实 key，真实 key 不出本机；托管 home 只保留占位凭据与指向反向端口的 baseURL 重定向（与 `dsh-remote-explorer` 的路径路由代理同构） | 可选 | v1（已实现） |
 
-因为远端 `DSH_HOME` 完全隔离，默认的 `remote-native` 不会自动读取远端用户 `~/.dsh/.credentials.yaml`；不想在远端重复配置密钥的用户可在设置页切换到 `local-env` 或 `local-proxy`。
+因为远端 `DSH_HOME` 完全隔离，默认的 `local-env` 会把本地解析到的 API Key 环境变量在启动远端运行时注入（不落盘）；`remote-native` 不会自动读取远端用户 `~/.dsh/.credentials.yaml`，需在远端窗口的 Models 设置中配置；需要密钥不出本机的场景可切换到 `local-proxy`。
 
 配置同步不包含核心模型配置条目；「默认模型」类核心配置不随插件配置同步，远端首次打开时用户自行选择（或经 `remote-native` 在远端窗口设置）。
 
@@ -487,7 +487,7 @@ flowchart TD
 | 窗口 | 窗口单例粒度 | 每台机器一个窗口（默认，窗口内切换工作区）/ 每个工作区一个窗口（预留，窗口实例键由 `machineId` 扩展为 `workspaceId`） |
 | 界面 | 浏览器模式多窗口提醒 | 开（默认） |
 
-- 主机凭据来源（`remote-native` 默认 / `local-env` / `local-proxy`）按主机在「配置...」弹窗中选择；`local-env` / `local-proxy` 的密钥来源跟随本地 DSH 凭据解析顺序（本地 `.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`），仅支持 API Key、不支持 DeepSeek 账号登录，界面只显示供应商名与是否可用，不回显密钥。
+- 主机凭据来源（`local-env` 默认 / `remote-native` / `local-proxy`）按主机在「配置...」弹窗中选择；`local-env` / `local-proxy` 的密钥来源跟随本地 DSH 凭据解析顺序（本地 `.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`），仅支持 API Key、不支持 DeepSeek 账号登录，界面只显示供应商名与是否可用，不回显密钥。
 - 设置页中尚未实现的模式可见但禁用，并标注计划阶段（如运行时安装策略 `upload` 待后续版本）。
 - 设置项变更立即作用于后续操作；涉及运行时启动参数（凭据来源、`remoteRoot`、profile、agent 根）的变更在下次连接/重启远端运行时时生效，界面标注「下次连接生效」。
 
@@ -970,7 +970,7 @@ flowchart TD
 | R2 | 远端 pnpm 构建脚本审批（pnpm 11 `ERR_PNPM_IGNORED_BUILDS`） | 安装失败 | 透传 `approvedBuilds` 审批流程；错误分类为 `BUILD_APPROVAL_REQUIRED` |
 | R3 | `link:`/`file:` 本地插件可能未构建产物 | 远端不可用 | Plan 阶段检查 `lib/`/入口文件；预览提示先在本地构建；上传物只允许已构建包 |
 | R4 | 浏览器模式同主机名多端口 Cookie 互相影响 | 多远端窗口并行登录不稳定 | 桌面端用独立 webview partition；浏览器端提示并发数量限制（DSH 保留最近 16 个 authority） |
-| R5 | 远端托管 home 完全隔离后，默认 `remote-native` 不含远端用户原生 `~/.dsh` 的凭据与技能 | 首次打开远端窗口时模型不可用/看不到技能 | 设置页提供 `local-env`、`local-proxy` 选项；提供「复用远端 `~/.agents` 技能目录」开关；连接向导提示凭据配置入口 |
+| R5 | 远端托管 home 完全隔离后，`remote-native` 模式不含远端用户原生 `~/.dsh` 的凭据与技能 | 首次打开远端窗口时模型不可用/看不到技能 | 默认使用 `local-env` 注入本地密钥；设置页提供 `local-env`、`local-proxy`、`remote-native` 选项；提供「复用远端 `~/.agents` 技能目录」开关；连接向导提示凭据配置入口 |
 | R6 | 插件配置含本机专属路径、端口、密钥（如 `dsh-email` 配置含密码、沙箱路径） | 同步后远端行为异常或泄密 | 只同步插件自有 patch 条目；敏感字段扫描剔除；预览标红路径/端口；不自动重写路径（后续可做按字段改写规则） |
 | R7 | SQLite 活跃 WAL / 独占锁 / 加密库导致快照失败或远端 sidecar 残留损坏数据 | 远端数据损坏或该文件未同步 | `VACUUM INTO` 快照 + 失败即跳过不退化；同步前停运行时；替换后清理旧 `-wal/-shm`；替换前完整备份，恢复时三者一并写回；设置页可关闭 SQLite 导出（关闭即跳过并提示） |
 | R8 | 远端 DSH 版本与插件 peer 范围不兼容 | 装了跑不起来 | 运行时与本地同版本；`pluginManager` 加载失败诊断在远端运行态清单里展示，并提供卸载/回滚 |
@@ -983,7 +983,7 @@ flowchart TD
 **已确认决策（v0.2 评审）**：
 
 1. 远端隔离模型：参考 VS Code Server，托管根 `~/.dsh-remote-workspace/` 自包含（运行时 + 独立 `DSH_HOME` + 独立 agents 根），不读写远端原生 `~/.dsh`（4.1 / 4.2）。
-2. 模型凭据来源：设置页提供 `remote-native / local-env / local-proxy` 三个选项（4.6 / 6.5）。
+2. 模型凭据来源：提供 `local-env`（默认）/ `remote-native` / `local-proxy` 三个选项（4.6 / 6.5）。
 3. 同步冲突默认**保留远端**，提供本地覆盖与逐项决定（8.4）。
 4. 批量同步默认保留远端多余插件，提供「与本地一致」模式并在预览中显式勾选卸载（6.3，D10）。
 5. v1 提供 agent 工具与 `/remote-workspace` slash 命令（7.6）。

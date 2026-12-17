@@ -233,8 +233,8 @@ function ConfigDialog(props: {
               value={credentialMode}
               onChange={(event) => setCredentialMode(event.target.value as CredentialMode)}
             >
-              <option value="remote-native">{t('settings.credentials.remoteNative')}</option>
               <option value="local-env">{t('settings.credentials.localEnv')}</option>
+              <option value="remote-native">{t('settings.credentials.remoteNative')}</option>
               <option value="local-proxy">{t('settings.credentials.localProxy')}</option>
             </select>
             {credentialMode !== 'remote-native' && (

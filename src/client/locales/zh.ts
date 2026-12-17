@@ -188,8 +188,8 @@ export const zh = {
   'settings.saveFailed': '保存失败：{message}',
   'settings.credentials.title': '模型凭据',
   'settings.credentials.source': '凭据来源',
-  'settings.credentials.remoteNative': '远端托管凭据（默认）',
-  'settings.credentials.localEnv': '本地环境变量注入',
+  'settings.credentials.remoteNative': '远端托管凭据',
+  'settings.credentials.localEnv': '本地环境变量注入（默认）',
   'settings.credentials.localProxy': '本地凭据代理（真实密钥不出本机）',
   'settings.credentials.hint.remoteNative':
     '使用远端托管 home 自己的凭据：在远端窗口的 Models 中配置，或启动时注入远端侧自有环境变量；不会把本机密钥带到远端。',

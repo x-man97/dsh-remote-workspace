@@ -190,8 +190,8 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.saveFailed': 'Save failed: {message}',
   'settings.credentials.title': 'Model Credentials',
   'settings.credentials.source': 'Credential source',
-  'settings.credentials.remoteNative': 'Remote managed credentials (default)',
-  'settings.credentials.localEnv': 'Local environment variable injection',
+  'settings.credentials.remoteNative': 'Remote managed credentials',
+  'settings.credentials.localEnv': 'Local environment variable injection (default)',
   'settings.credentials.localProxy': 'Local credential proxy (real key stays local)',
   'settings.credentials.hint.remoteNative':
     'Use the remote managed home\'s own credentials: configure them under Models in the remote window, or inject remote-side environment variables at launch; local keys are never sent to the remote.',

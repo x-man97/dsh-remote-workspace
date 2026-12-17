@@ -1,5 +1,8 @@
 export type ConflictPolicy = 'keepRemote' | 'overwriteRemote'
 export type CredentialMode = 'remote-native' | 'local-env' | 'local-proxy'
+
+/** Default host credential source: inject local model credential env vars into the remote launch environment. */
+export const DEFAULT_CREDENTIAL_MODE: CredentialMode = 'local-env'
 export type WindowMode = 'auto' | 'overlay' | 'external-browser'
 
 export type InstallNetwork = 'tunnel' | 'direct'

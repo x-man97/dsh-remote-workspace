@@ -26,6 +26,7 @@ import type {
   Settings,
   RemoteWorkspaceInfo,
 } from '../shared/types.js'
+import { DEFAULT_CREDENTIAL_MODE } from '../shared/types.js'
 import {
   resolveLocalDeepSeekCredential,
   resolveLocalDeepSeekUpstream,
@@ -170,7 +171,7 @@ export class RemoteWorkspaceService {
         record?.credentialMode === 'local-proxy' ||
         record?.credentialMode === 'remote-native'
           ? record.credentialMode
-          : 'remote-native'
+          : DEFAULT_CREDENTIAL_MODE
       return {
         installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
         ...(typeof record?.npmRegistry === 'string' && record.npmRegistry !== '' ? { npmRegistry: record.npmRegistry } : {}),
@@ -427,7 +428,7 @@ export class RemoteWorkspaceService {
       record?.credentialMode === 'local-proxy' ||
       record?.credentialMode === 'remote-native'
         ? record.credentialMode
-        : 'remote-native'
+        : DEFAULT_CREDENTIAL_MODE
     return {
       installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
       npmRegistry: typeof record?.npmRegistry === 'string' ? record.npmRegistry : '',
@@ -773,7 +774,7 @@ export class RemoteWorkspaceService {
         const sameProxy = (run.proxyPort ?? undefined) === expectedProxyPort
         const sameRegistry = (run.npmRegistry ?? '') === machineCfg.npmRegistry
         const sameNetwork = sameProxy && sameRegistry
-        const runCredentialMode = run.credentialMode ?? 'remote-native'
+        const runCredentialMode = run.credentialMode ?? DEFAULT_CREDENTIAL_MODE
         const sameCredentialMode = runCredentialMode === machineCfg.credentialMode
         const sameCredentialPort =
           machineCfg.credentialMode !== 'local-proxy' ||
