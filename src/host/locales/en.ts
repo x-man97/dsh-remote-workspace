@@ -140,6 +140,7 @@ export const en: Record<keyof typeof zh, string> = {
   'runtime.error.startFailed': 'Failed to start remote runtime: {detail}',
   'runtime.log.processStarted': 'Remote DSH process started (pid={pid}); waiting for readiness…',
   'runtime.error.exitedAfterStart': 'Remote DSH exited after start: {detail}',
+  'runtime.error.noLogOutput': '(no output in runtime.log)',
   'runtime.error.startTimeout': 'Timed out waiting for remote DSH to start: {detail}',
   'runtime.error.badUrl': 'Cannot parse remote launch URL: {url}',
   'runtime.error.urlMissingPortOrToken': 'Remote launch URL is missing the port or token: {url}',

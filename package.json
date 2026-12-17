@@ -62,6 +62,7 @@
     "build": "npm run build:host && npm run build:client",
     "build:host": "tsc -p tsconfig.host.json",
     "build:client": "node scripts/build-client.mjs",
+    "test": "npm run build:host && node --test",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.host.json --noEmit && tsc -p tsconfig.client.json --noEmit"
   },

@@ -722,8 +722,11 @@ export class RemoteWorkspaceService {
           await stopRuntime(transport, rpaths)
           run = undefined
         } else {
+          const stalePidFile = run.pidFile
           run = undefined
-          await transport.exec(`rm -f ${shq(rpaths.runFile)}`, { timeoutMs: 15000 }).catch(() => undefined)
+          const files =
+            stalePidFile === undefined ? shq(rpaths.runFile) : `${shq(rpaths.runFile)} ${shq(stalePidFile)}`
+          await transport.exec(`rm -f ${files}`, { timeoutMs: 15000 }).catch(() => undefined)
         }
       }
       if (!reused || run === undefined) {

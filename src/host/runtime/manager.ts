@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { posix, join } from 'node:path'
@@ -424,6 +425,8 @@ export interface RunInfo {
   credentialProxyPort?: number
   /** Placeholder credential injected into the remote runtime in local-proxy mode. */
   credentialPlaceholderToken?: string
+  /** Unique pidfile used by the detached WSL launcher (removed once the PID was read). */
+  pidFile?: string
 }
 
 export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths): Promise<RunInfo | undefined> {
@@ -461,6 +464,7 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
       ...(typeof parsed.credentialPlaceholderToken === 'string' && parsed.credentialPlaceholderToken !== ''
         ? { credentialPlaceholderToken: parsed.credentialPlaceholderToken }
         : {}),
+      ...(typeof parsed.pidFile === 'string' && parsed.pidFile !== '' ? { pidFile: parsed.pidFile } : {}),
     }
   } catch {
     return undefined
@@ -476,6 +480,137 @@ export async function isPidAlive(transport: RemoteTransport, pid: number): Promi
   }
 }
 
+function tailLines(text: string, lines: number, maxChars: number): string {
+  const trimmed = text.trim()
+  if (trimmed === '') return ''
+  const tail = trimmed.split(/\r?\n/).slice(-lines).join('\n')
+  return tail.length > maxChars ? tail.slice(-maxChars) : tail
+}
+
+export interface LaunchOutput {
+  pid: number
+  launcher?: string
+}
+
+export function parseLaunchOutput(stdout: string): LaunchOutput {
+  const pidMatch = /PID=(\d+)/.exec(stdout)
+  const launcherMatch = /LAUNCH=([A-Za-z0-9._-]+)/.exec(stdout)
+  return {
+    pid: pidMatch === null ? 0 : Number(pidMatch[1]),
+    ...(launcherMatch === null ? {} : { launcher: launcherMatch[1] }),
+  }
+}
+
+export interface StartScriptSpec {
+  paths: RemotePaths
+  rt: RemoteRuntime
+  localPort: number
+  extraEnv: Record<string, string>
+}
+
+export interface WslStartScriptSpec extends StartScriptSpec {
+  pidFile: string
+}
+
+function dshStartCommand(spec: StartScriptSpec): string {
+  const { paths, rt, localPort } = spec
+  const extra = Object.entries(spec.extraEnv)
+    .map(([key, value]) => `${key}=${shq(value)}`)
+    .join(' ')
+  return (
+    `env DSH_HOME=${shq(paths.homeDir)} DSH_AGENTS_HOME=${shq(paths.agentsDir)}` +
+    (extra === '' ? '' : ` ${extra}`) +
+    ` ${shq(rt.nodePath)} ${shq(rt.dshBin)} --profile ${shq(paths.profileName)} ` +
+    `--host 127.0.0.1 --port 0 --no-open --trusted-host 127.0.0.1:${localPort}`
+  )
+}
+
+/** SSH keeps the proven `nohup ... &` launcher: the sshd session does not reap its background children. */
+export function buildSshStartScript(spec: StartScriptSpec): string {
+  const { paths, rt } = spec
+  return [
+    `mkdir -p ${shq(paths.homeDir)} ${shq(paths.agentsDir)} ${shq(paths.runDir)} ${shq(paths.logsDir)}`,
+    `: > ${shq(paths.logFile)}`,
+    `cd ${shq(paths.homeDir)}`,
+    pathExport(rt) + `nohup ${dshStartCommand(spec)} >> ${shq(paths.logFile)} 2>&1 < /dev/null &`,
+    'echo "PID=$!"',
+  ].join('\n')
+}
+
+/**
+ * WSL reaps background children when the short-lived wsl.exe session that spawned them exits, so the runtime
+ * must detach into a new session (setsid -f, else start-stop-daemon) and report its real PID through a unique
+ * pidfile written by the detached child itself.
+ */
+export function buildWslStartScript(spec: WslStartScriptSpec): string {
+  const { paths, rt, pidFile } = spec
+  const inner = `echo $$ > ${shq(pidFile)}; exec ${dshStartCommand(spec)} >> ${shq(paths.logFile)} 2>&1 < /dev/null`
+  const quotedInner = shq(inner)
+  return [
+    `mkdir -p ${shq(paths.homeDir)} ${shq(paths.agentsDir)} ${shq(paths.runDir)} ${shq(paths.logsDir)}`,
+    `: > ${shq(paths.logFile)}`,
+    `cd ${shq(paths.homeDir)}`,
+    `rm -f ${shq(pidFile)}`,
+    pathExport(rt),
+    'DRW_LAUNCH=""',
+    'DRW_SSD=""',
+    'if command -v setsid >/dev/null 2>&1 && setsid -f true >/dev/null 2>&1; then',
+    '  DRW_LAUNCH=setsid-f',
+    `  setsid -f /bin/sh -c ${quotedInner} </dev/null >/dev/null 2>&1`,
+    'else',
+    '  if command -v start-stop-daemon >/dev/null 2>&1; then DRW_SSD=$(command -v start-stop-daemon 2>/dev/null || true); fi',
+    '  if [ -z "$DRW_SSD" ] && [ -x /usr/sbin/start-stop-daemon ]; then DRW_SSD=/usr/sbin/start-stop-daemon; fi',
+    '  if [ -z "$DRW_SSD" ] && [ -x /sbin/start-stop-daemon ]; then DRW_SSD=/sbin/start-stop-daemon; fi',
+    '  if [ -n "$DRW_SSD" ]; then',
+    '    DRW_LAUNCH=start-stop-daemon',
+    `    "$DRW_SSD" --start --background --make-pidfile --pidfile ${shq(pidFile)} --chdir ${shq(paths.homeDir)} --startas /bin/sh -- -c ${quotedInner} </dev/null >/dev/null 2>&1`,
+    '  fi',
+    'fi',
+    'if [ -z "$DRW_LAUNCH" ]; then',
+    '  echo "DRW_ERROR=neither setsid -f nor start-stop-daemon is available" >&2',
+    '  exit 127',
+    'fi',
+    'DRW_DELAY=0.1',
+    'DRW_TRIES=50',
+    'if ! sleep 0.1 2>/dev/null; then DRW_DELAY=1; DRW_TRIES=5; fi',
+    'i=0',
+    'while [ $i -lt $DRW_TRIES ]; do',
+    `  if [ -s ${shq(pidFile)} ]; then break; fi`,
+    '  sleep "$DRW_DELAY" 2>/dev/null || true',
+    '  i=$((i+1))',
+    'done',
+    'DRW_PID=""',
+    `if [ -s ${shq(pidFile)} ]; then DRW_PID=$(tr -dc '0-9' < ${shq(pidFile)} 2>/dev/null || true); fi`,
+    'if [ -z "$DRW_PID" ]; then echo "DRW_ERROR=no pidfile written by $DRW_LAUNCH" >&2; fi',
+    'echo "LAUNCH=$DRW_LAUNCH"',
+    'echo "PID=$DRW_PID"',
+  ].join('\n')
+}
+
+async function cleanupStartFailure(
+  transport: RemoteTransport,
+  paths: RemotePaths,
+  pid: number,
+  pidFile: string | undefined,
+): Promise<void> {
+  const commands: string[] = []
+  if (pid > 0) {
+    commands.push(
+      `kill -TERM ${pid} 2>/dev/null || true`,
+      `i=0; while kill -0 ${pid} 2>/dev/null && [ $i -lt 10 ]; do sleep 0.2; i=$((i+1)); done`,
+      `kill -KILL ${pid} 2>/dev/null || true`,
+    )
+  }
+  commands.push(`rm -f ${shq(paths.runFile)}`)
+  if (pidFile !== undefined) commands.push(`rm -f ${shq(pidFile)}`)
+  commands.push('true')
+  try {
+    await transport.exec(commands.join('\n'), { timeoutMs: 15000 })
+  } catch {
+    // Best-effort cleanup; the original startup error is more important.
+  }
+}
+
 export async function startRuntime(
   transport: RemoteTransport,
   paths: RemotePaths,
@@ -485,6 +620,8 @@ export async function startRuntime(
     extraEnv?: Record<string, string>
     log: (line: string) => void
     startupTimeoutMs?: number
+    /** Readiness poll interval; overridable for tests. */
+    pollIntervalMs?: number
     proxyPort?: number
     npmRegistry?: string
     credentialMode?: CredentialMode
@@ -494,89 +631,105 @@ export async function startRuntime(
   },
 ): Promise<RunInfo> {
   const { t } = options
-  const extra = Object.entries(options.extraEnv ?? {})
-    .map(([key, value]) => `${key}=${shq(value)}`)
-    .join(' ')
-  const script = [
-    `mkdir -p ${shq(paths.homeDir)} ${shq(paths.agentsDir)} ${shq(paths.runDir)} ${shq(paths.logsDir)}`,
-    `: > ${shq(paths.logFile)}`,
-    `cd ${shq(paths.homeDir)}`,
-    pathExport(rt) +
-      `nohup env DSH_HOME=${shq(paths.homeDir)} DSH_AGENTS_HOME=${shq(paths.agentsDir)} ${extra} ` +
-      `${shq(rt.nodePath)} ${shq(rt.dshBin)} --profile ${shq(paths.profileName)} --host 127.0.0.1 --port 0 --no-open ` +
-      `--trusted-host 127.0.0.1:${localPort} >> ${shq(paths.logFile)} 2>&1 < /dev/null &`,
-    'echo "PID=$!"',
-  ].join('\n')
+  const extraEnv = options.extraEnv ?? {}
+  const pollIntervalMs = options.pollIntervalMs ?? 1200
+  const pidFile =
+    transport.kind === 'wsl' ? posix.join(paths.runDir, `runtime-${randomUUID()}.pid`) : undefined
+  const script =
+    pidFile === undefined
+      ? buildSshStartScript({ paths, rt, localPort, extraEnv })
+      : buildWslStartScript({ paths, rt, localPort, extraEnv, pidFile })
   const started = await transport.exec(script, { timeoutMs: 30000 })
-  const pidMatch = /PID=(\d+)/.exec(started.stdout)
-  const pid = pidMatch === null ? 0 : Number(pidMatch[1])
-  if (pid === 0) throw new Error(t('runtime.error.startFailed', { detail: started.stderr.trim().slice(0, 400) }))
+  const launched = parseLaunchOutput(started.stdout)
+  const pid = launched.pid
+  if (pid === 0) {
+    const detail = tailLines(`${started.stderr}\n${started.stdout}`, 8, 400) || t('common.unknown')
+    await cleanupStartFailure(transport, paths, 0, pidFile)
+    throw new Error(t('runtime.error.startFailed', { detail }))
+  }
   options.log(t('runtime.log.processStarted', { pid }))
+  if (pidFile !== undefined) {
+    await transport.exec(`rm -f ${shq(pidFile)}`, { timeoutMs: 15000 }).catch(() => undefined)
+  }
 
   const timeoutMs = options.startupTimeoutMs ?? 180000
   const deadline = Date.now() + timeoutMs
-  const sftp = await transport.sftp()
   let url: string | undefined
-  let attempt = 0
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1200))
-    attempt += 1
-    let logText = ''
-    try {
-      logText = (await sftp.readFile(paths.logFile)).toString('utf8')
-    } catch {
-      // log file not ready yet
-    }
-    const match = /dsh web:\s*(https?:\/\/\S+)/.exec(logText)
-    if (match !== null) {
-      url = match[1]
-      break
-    }
-    if (attempt % 4 === 0) {
+  let lastLog = ''
+  try {
+    const sftp = await transport.sftp()
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+      let logText = ''
+      try {
+        logText = (await sftp.readFile(paths.logFile)).toString('utf8')
+      } catch {
+        // log file not ready yet
+      }
+      if (logText !== '') lastLog = logText
+      const match = /dsh web:\s*(https?:\/\/\S+)/.exec(logText)
+      if (match !== null) {
+        url = match[1]
+        break
+      }
       const alive = await isPidAlive(transport, pid)
       if (!alive) {
-        const tail = logText.trim().split(/\r?\n/).slice(-8).join('\n')
-        throw new Error(t('runtime.error.exitedAfterStart', { detail: tail.slice(0, 800) }))
+        const detail =
+          tailLines(logText, 8, 800) ||
+          tailLines(started.stderr, 8, 800) ||
+          t('runtime.error.noLogOutput')
+        throw new Error(t('runtime.error.exitedAfterStart', { detail }))
       }
     }
+    if (url === undefined) {
+      let tailText = ''
+      try {
+        const tail = await transport.exec(`tail -n 12 ${shq(paths.logFile)} 2>/dev/null || true`, { timeoutMs: 15000 })
+        tailText = tail.stdout
+      } catch {
+        tailText = ''
+      }
+      const detail = tailLines(tailText, 12, 800) || tailLines(lastLog, 12, 800) || t('runtime.error.noLogOutput')
+      throw new Error(t('runtime.error.startTimeout', { detail }))
+    }
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(url)
+    } catch {
+      throw new Error(t('runtime.error.badUrl', { url }))
+    }
+    const remotePort = Number(parsedUrl.port)
+    const token = parsedUrl.searchParams.get('token') ?? ''
+    if (!Number.isInteger(remotePort) || remotePort <= 0 || token === '') {
+      throw new Error(t('runtime.error.urlMissingPortOrToken', { url: url.replace(/token=[^&]+/, 'token=***') }))
+    }
+    const info: RunInfo = {
+      pid,
+      version: rt.version,
+      remotePort,
+      localPort,
+      launchUrl: url,
+      token,
+      startedAt: new Date().toISOString(),
+      ...(pidFile === undefined ? {} : { pidFile }),
+      ...(options.proxyPort !== undefined && options.proxyPort > 0 ? { proxyPort: options.proxyPort } : {}),
+      ...(options.npmRegistry !== undefined && options.npmRegistry !== '' ? { npmRegistry: options.npmRegistry } : {}),
+      ...(options.credentialMode !== undefined ? { credentialMode: options.credentialMode } : {}),
+      ...(options.credentialProxyPort !== undefined && options.credentialProxyPort > 0
+        ? { credentialProxyPort: options.credentialProxyPort }
+        : {}),
+      ...(options.credentialPlaceholderToken !== undefined && options.credentialPlaceholderToken !== ''
+        ? { credentialPlaceholderToken: options.credentialPlaceholderToken }
+        : {}),
+    }
+    const serialized = JSON.stringify(info)
+    await sftp.writeFile(paths.runFile, `${serialized}\n`, 0o600)
+    options.log(t('runtime.log.ready', { port: remotePort }))
+    return info
+  } catch (error) {
+    await cleanupStartFailure(transport, paths, pid, pidFile)
+    throw error
   }
-  if (url === undefined) {
-    const tail = await transport.exec(`tail -n 12 ${shq(paths.logFile)} 2>/dev/null || true`, { timeoutMs: 15000 })
-    throw new Error(t('runtime.error.startTimeout', { detail: tail.stdout.trim().slice(-800) }))
-  }
-  let parsedUrl: URL
-  try {
-    parsedUrl = new URL(url)
-  } catch {
-    throw new Error(t('runtime.error.badUrl', { url }))
-  }
-  const remotePort = Number(parsedUrl.port)
-  const token = parsedUrl.searchParams.get('token') ?? ''
-  if (!Number.isInteger(remotePort) || remotePort <= 0 || token === '') {
-    throw new Error(t('runtime.error.urlMissingPortOrToken', { url: url.replace(/token=[^&]+/, 'token=***') }))
-  }
-  const info: RunInfo = {
-    pid,
-    version: rt.version,
-    remotePort,
-    localPort,
-    launchUrl: url,
-    token,
-    startedAt: new Date().toISOString(),
-    ...(options.proxyPort !== undefined && options.proxyPort > 0 ? { proxyPort: options.proxyPort } : {}),
-    ...(options.npmRegistry !== undefined && options.npmRegistry !== '' ? { npmRegistry: options.npmRegistry } : {}),
-    ...(options.credentialMode !== undefined ? { credentialMode: options.credentialMode } : {}),
-    ...(options.credentialProxyPort !== undefined && options.credentialProxyPort > 0
-      ? { credentialProxyPort: options.credentialProxyPort }
-      : {}),
-    ...(options.credentialPlaceholderToken !== undefined && options.credentialPlaceholderToken !== ''
-      ? { credentialPlaceholderToken: options.credentialPlaceholderToken }
-      : {}),
-  }
-  const serialized = JSON.stringify(info)
-  await sftp.writeFile(paths.runFile, `${serialized}\n`, 0o600)
-  options.log(t('runtime.log.ready', { port: remotePort }))
-  return info
 }
 
 export async function stopRuntime(transport: RemoteTransport, paths: RemotePaths): Promise<boolean> {
@@ -587,6 +740,7 @@ export async function stopRuntime(transport: RemoteTransport, paths: RemotePaths
     `i=0; while kill -0 ${run.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 0.2; i=$((i+1)); done`,
     `kill -KILL ${run.pid} 2>/dev/null || true`,
     `rm -f ${shq(paths.runFile)}`,
+    ...(run.pidFile === undefined ? [] : [`rm -f ${shq(run.pidFile)}`]),
     'true',
   ].join('; ')
   await transport.exec(script, { timeoutMs: 30000 })

@@ -138,6 +138,7 @@ export const zh = {
   'runtime.error.startFailed': '远端运行时启动失败：{detail}',
   'runtime.log.processStarted': '远端 DSH 进程已启动（pid={pid}），等待就绪…',
   'runtime.error.exitedAfterStart': '远端 DSH 启动后退出：{detail}',
+  'runtime.error.noLogOutput': '（runtime.log 无输出）',
   'runtime.error.startTimeout': '等待远端 DSH 启动超时：{detail}',
   'runtime.error.badUrl': '无法解析远端启动 URL：{url}',
   'runtime.error.urlMissingPortOrToken': '远端启动 URL 缺少端口或令牌：{url}',

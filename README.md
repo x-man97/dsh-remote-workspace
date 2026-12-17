@@ -61,6 +61,7 @@ During development you can also link this directory into the profile's `node_mod
 npm install --registry=https://registry.npmjs.org/
 npm run typecheck
 npm run build          # host -> lib/  client -> lib/client.js
+npm test               # unit + local shell launcher tests (WSL2 integration test runs on Windows with DRW_WSL_IT_DISTRO=<distro>)
 ```
 
 Layout:
@@ -142,6 +143,7 @@ dsh plugin --profile desktop add @x-man007/dsh-remote-workspace
 npm install --registry=https://registry.npmjs.org/
 npm run typecheck
 npm run build          # host -> lib/  client -> lib/client.js
+npm test               # 单元测试 + 本地 shell 启动器测试（WSL2 集成测试需在 Windows 设置 DRW_WSL_IT_DISTRO=<发行版> 运行）
 ```
 
 目录：
