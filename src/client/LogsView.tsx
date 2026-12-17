@@ -76,6 +76,7 @@ export function LogsView(): ReactElement {
 
   const selected = operations.find((item) => item.opId === selectedId) ?? operations[0]!
   const canRetry = selected.state === 'error' && selected.errorCode === 'BUILD_APPROVAL_REQUIRED'
+  const retried = shell.approvalRetried[selected.opId] === true
 
   return (
     <div className="drw-page">
@@ -130,8 +131,16 @@ export function LogsView(): ReactElement {
             {selected.error}
             {canRetry && (
               <div style={{ marginTop: 8 }}>
-                <button className="drw-btn drw-btn-primary drw-btn-sm" onClick={retryApproveBuilds}>
-                  {t('logs.approveBuilds')}
+                <button
+                  className="drw-btn drw-btn-primary drw-btn-sm"
+                  disabled={retried}
+                  onClick={() => {
+                    void retryApproveBuilds(selected.opId).then((newOpId) => {
+                      if (newOpId !== undefined) setSelectedId(newOpId)
+                    })
+                  }}
+                >
+                  {retried ? t('logs.approveBuildsRetried') : t('logs.approveBuilds')}
                 </button>
               </div>
             )}

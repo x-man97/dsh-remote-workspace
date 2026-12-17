@@ -53,6 +53,30 @@ test('abort marks a running operation as ABORTED, triggers its signal and sticks
   assert.equal(after.errorCode, 'ABORTED')
 })
 
+test('operation result recorded via setResult survives a failure', async () => {
+  const ops = new OperationManager()
+  const opId = ops.start(
+    'apply',
+    'Install plugins',
+    'm1',
+    async (handle) => {
+      handle.setResult({ applied: ['a'], request: { plugins: [{ name: 'a' }, { name: 'b' }] } })
+      const failure = new Error('build approval required')
+      failure.code = 'BUILD_APPROVAL_REQUIRED'
+      throw failure
+    },
+    en,
+  )
+  await new Promise((resolve) => setImmediate(resolve))
+  const snapshot = ops.get(opId)
+  assert.equal(snapshot.state, 'error')
+  assert.equal(snapshot.errorCode, 'BUILD_APPROVAL_REQUIRED')
+  assert.deepEqual(snapshot.result, {
+    applied: ['a'],
+    request: { plugins: [{ name: 'a' }, { name: 'b' }] },
+  })
+})
+
 test('SshTransport.connect rejects promptly when the abort signal fires', async () => {
   const sockets = new Set()
   const server = net.createServer((socket) => {

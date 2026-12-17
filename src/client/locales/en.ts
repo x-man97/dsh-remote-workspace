@@ -211,6 +211,8 @@ export const en: Record<keyof typeof zh, string> = {
   'logs.started': 'Started {time}',
   'logs.finished': 'Finished {time}',
   'logs.approveBuilds': 'Approve Build Scripts & Retry',
+  'logs.approveBuildsRetried': 'Retried',
+  'logs.retryNothing': 'Nothing left to retry (the original batch already succeeded)',
   'logs.count': 'Logs ({count})',
   'logs.emptyLogs': '(no logs yet)',
 

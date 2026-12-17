@@ -23,6 +23,8 @@ export interface ShellState {
   operation: OperationSnapshot | undefined
   operations: OperationSnapshot[]
   lastApply: { machineId: string; body: ApplyRequest } | undefined
+  /** Original BUILD_APPROVAL_REQUIRED operations that were already retried (their button stays disabled). */
+  approvalRetried: Record<string, boolean>
   toast: string | undefined
   refreshTick: number
 }
@@ -38,6 +40,7 @@ let state: ShellState = {
   operation: undefined,
   operations: [],
   lastApply: undefined,
+  approvalRetried: {},
   toast: undefined,
   refreshTick: 0,
 }
@@ -189,16 +192,89 @@ export async function applyPlugins(machineId: string, body: ApplyRequest): Promi
   void watchOperation(opId)
 }
 
-export function retryApproveBuilds(): void {
-  const last = state.lastApply
-  if (last === undefined) return
-  void apiPost<{ opId: string }>('/plugins/apply', {
-    machineId: last.machineId,
-    ...last.body,
-    autoApproveBuilds: true,
-  })
-    .then(({ opId }) => watchOperation(opId))
-    .catch((error: unknown) => shellToast(messageOf(error)))
+interface ApprovalRetrySource {
+  applied: Set<string>
+  request?: ApplyRequest
+}
+
+/** Extract which plugins already succeeded and the original request from a failed apply snapshot. */
+function approvalRetrySource(snapshot: OperationSnapshot): ApprovalRetrySource {
+  const applied = new Set<string>()
+  let request: ApplyRequest | undefined
+  const raw = snapshot.result
+  if (raw !== undefined && raw !== null && typeof raw === 'object') {
+    const appliedRaw = (raw as { applied?: unknown }).applied
+    if (Array.isArray(appliedRaw)) {
+      for (const item of appliedRaw) if (typeof item === 'string' && item !== '') applied.add(item)
+    }
+    const requestRaw = (raw as { request?: unknown }).request
+    if (requestRaw !== null && typeof requestRaw === 'object') {
+      const candidate = requestRaw as { plugins?: unknown; conflictPolicy?: unknown }
+      if (Array.isArray(candidate.plugins)) {
+        request = {
+          plugins: candidate.plugins as ApplyRequest['plugins'],
+          conflictPolicy: candidate.conflictPolicy === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote',
+        }
+      }
+    }
+  }
+  return { applied, ...(request === undefined ? {} : { request }) }
+}
+
+let retryApprovePending = false
+
+/**
+ * Retry a BUILD_APPROVAL_REQUIRED apply with build scripts approved, keeping only the plugins that
+ * did not succeed in the original operation. The original operation is marked as retried so the
+ * button cannot fire again; returns the new operation id so the log view can jump to it.
+ */
+export async function retryApproveBuilds(opId: string): Promise<string | undefined> {
+  if (retryApprovePending) return undefined
+  if (state.approvalRetried[opId] === true) return undefined
+  const snapshot = state.operations.find((item) => item.opId === opId)
+  if (snapshot === undefined || snapshot.state !== 'error' || snapshot.errorCode !== 'BUILD_APPROVAL_REQUIRED') {
+    return undefined
+  }
+  const machineId = snapshot.machineId ?? state.lastApply?.machineId
+  if (machineId === undefined) return undefined
+  const source = approvalRetrySource(snapshot)
+  const base = source.request ?? (state.lastApply?.machineId === machineId ? state.lastApply.body : undefined)
+  if (base === undefined) return undefined
+  const plugins = base.plugins.filter((selection) => !source.applied.has(selection.name))
+  if (plugins.length === 0) {
+    shellToast(t('logs.retryNothing'))
+    return undefined
+  }
+  const body: ApplyRequest = { plugins, conflictPolicy: base.conflictPolicy }
+  retryApprovePending = true
+  patchWith((s) => ({ approvalRetried: { ...s.approvalRetried, [opId]: true } }))
+  try {
+    const { opId: newOpId } = await apiPost<{ opId: string }>('/plugins/apply', {
+      machineId,
+      ...body,
+      autoApproveBuilds: true,
+    })
+    patch({ lastApply: { machineId, body } })
+    // Register the new operation before returning so selecting it never races the operations list.
+    try {
+      const snap = await apiGet<OperationSnapshot>(`/operation?opId=${encodeURIComponent(newOpId)}`)
+      upsertOperation(snap)
+    } catch {
+      // watchOperation below will pick it up
+    }
+    void watchOperation(newOpId)
+    return newOpId
+  } catch (error) {
+    patchWith((s) => {
+      const approvalRetried = { ...s.approvalRetried }
+      delete approvalRetried[opId]
+      return { approvalRetried }
+    })
+    shellToast(messageOf(error))
+    return undefined
+  } finally {
+    retryApprovePending = false
+  }
 }
 
 // ── remote tabs & window ────────────────────────────────────────────────

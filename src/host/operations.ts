@@ -9,6 +9,8 @@ export interface OperationHandle {
   addStep(label: string): string
   step(id: string, state: OpStep['state'], detail?: string): void
   log(line: string): void
+  /** Record structured result data; preserved even when the operation later fails. */
+  setResult(result: Record<string, unknown>): void
   finish(result?: Record<string, unknown>): void
   fail(error: unknown): void
 }
@@ -68,6 +70,9 @@ export class OperationManager {
         const stamp = new Date().toLocaleTimeString(t.tag, { hour12: false })
         snapshot.logs.push(`[${stamp}] ${line}`)
         if (snapshot.logs.length > MAX_LOGS) snapshot.logs.splice(0, snapshot.logs.length - MAX_LOGS)
+      },
+      setResult(result: Record<string, unknown>): void {
+        snapshot.result = result
       },
       finish(result?: Record<string, unknown>): void {
         snapshot.state = 'done'

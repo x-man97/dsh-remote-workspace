@@ -1546,6 +1546,8 @@ export class RemoteWorkspaceService {
           }
         }
         if (errors.length > 0) {
+          // Keep the request and the plugins already applied so an approval retry only handles the rest.
+          handle.setResult({ applied: done, request })
           throw new ServiceError(
             approvalRequired ? 'BUILD_APPROVAL_REQUIRED' : 'APPLY_FAILED',
             errors.join(t('sep.semicolon')),

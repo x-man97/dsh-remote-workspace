@@ -209,6 +209,8 @@ export const zh = {
   'logs.started': '开始 {time}',
   'logs.finished': '结束 {time}',
   'logs.approveBuilds': '批准构建脚本并重试',
+  'logs.approveBuildsRetried': '已重试',
+  'logs.retryNothing': '没有剩余需要重试的插件（原批次均已成功）',
   'logs.count': '日志（{count} 条）',
   'logs.emptyLogs': '（暂无日志）',
 
