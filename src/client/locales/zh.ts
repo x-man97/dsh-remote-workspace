@@ -53,6 +53,7 @@ export const zh = {
   'addMachine.passwordPlaceholder': '留空则使用私钥 / ssh-agent',
   'addMachine.adding': '添加中…',
   'addMachine.submit': '添加主机',
+  'addMachine.advanced': '高级选项（npm 网络、镜像与模型凭据）',
   'addMachine.hint':
     '也会自动读取本机 ~/.ssh/config 中的 Host 别名；Windows 下还会自动列出本机 WSL 分发版（实验性；直接连接，无需 sshd）。主机密钥首次连接时固定（TOFU）并保存在本地插件目录。',
 

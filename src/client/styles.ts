@@ -84,6 +84,10 @@ const CSS = `
 .drw-modal-title { font-size: 17px; font-weight: 640; }
 .drw-modal-body { padding: 16px 20px; overflow: auto; min-height: 0; }
 .drw-modal-foot { padding: 12px 20px; border-top: 1px solid var(--drw-border); display: flex; justify-content: flex-end; gap: 8px; align-items: center; flex-wrap: wrap; }
+.drw-advanced { margin: 2px 0 6px; }
+.drw-advanced > summary { cursor: pointer; color: var(--drw-muted); font-size: 12.5px; font-weight: 550; padding: 4px 0; user-select: none; }
+.drw-advanced > summary:hover { color: var(--drw-text); }
+.drw-advanced[open] > summary { margin-bottom: 2px; }
 .drw-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
 .drw-check input { width: 15px; height: 15px; accent-color: var(--drw-accent); }
 .drw-kv { display: flex; gap: 8px; align-items: baseline; font-size: 13px; margin: 3px 0; }

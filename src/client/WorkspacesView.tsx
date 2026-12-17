@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 
 import type {
   CredentialMode,
@@ -280,7 +280,10 @@ function AddMachineForm(props: {
           />
         </div>
       </div>
-      <MachineOptionsFields idPrefix="drw-add" value={options} onChange={setOptions} />
+      <details className="drw-advanced">
+        <summary>{t('addMachine.advanced')}</summary>
+        <MachineOptionsFields idPrefix="drw-add" value={options} onChange={setOptions} />
+      </details>
       {error !== undefined && <div className="drw-errorbox" style={{ marginTop: 6 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
         <button className="drw-btn drw-btn-primary" onClick={() => { void submit() }} disabled={busy || host.trim() === '' || user.trim() === ''}>
@@ -550,7 +553,13 @@ export function WorkspacesView(props: {
   const [reloadKey, setReloadKey] = useState(0)
   const [configDialogId, setConfigDialogId] = useState<string | undefined>(undefined)
   const [showHidden, setShowHidden] = useState(false)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
   const busyMachineId = props.busyMachineId
+
+  // The add-host form lives at the top of the scroll area; bring it into view when opened.
+  useEffect(() => {
+    if (addingMachine) scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [addingMachine])
 
   const connectedKey = view.machines
     .filter((machine) => machine.status.state === 'connected')
@@ -772,6 +781,9 @@ export function WorkspacesView(props: {
             {t('workspaces.toolbarHint', { version: view.dshVersion })}
           </span>
         </div>
+      </div>
+
+      <div className="drw-page-scroll" ref={scrollRef}>
         {addingMachine && (
           <AddMachineForm
             onSubmit={props.onAddMachine}
@@ -779,9 +791,6 @@ export function WorkspacesView(props: {
             onToast={props.onToast}
           />
         )}
-      </div>
-
-      <div className="drw-page-scroll">
         {view.machines.length === 0 && !addingMachine && (
           <div className="drw-empty">{t('workspaces.noMachines')}</div>
         )}

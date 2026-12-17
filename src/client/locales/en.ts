@@ -55,6 +55,7 @@ export const en: Record<keyof typeof zh, string> = {
   'addMachine.passwordPlaceholder': 'Leave blank to use a private key / ssh-agent',
   'addMachine.adding': 'Adding…',
   'addMachine.submit': 'Add Host',
+  'addMachine.advanced': 'Advanced options (npm network, mirrors and model credentials)',
   'addMachine.hint':
     'Host aliases in this machine\'s ~/.ssh/config are also read automatically; on Windows, local WSL distributions are listed automatically too (experimental; connected directly, no sshd needed). The host key is pinned on first connection (TOFU) and stored in the local plugin directory.',
 
