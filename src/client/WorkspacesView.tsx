@@ -238,19 +238,36 @@ function ConfigDialog(props: {
               <option value="local-proxy">{t('settings.credentials.localProxy')}</option>
             </select>
             {credentialMode !== 'remote-native' && (
-              <span
-                className="drw-hint"
-                style={credentialStatus?.available === false ? { color: 'var(--drw-danger)' } : undefined}
-              >
-                {credentialStatus === undefined
-                  ? t('settings.credentials.statusLoading')
-                  : credentialStatus.available
-                    ? t('settings.credentials.available', {
-                        provider: credentialStatus.provider,
-                        source: credentialStatus.source ?? '',
-                      })
-                    : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
-              </span>
+              <>
+                <span
+                  className="drw-hint"
+                  style={
+                    credentialStatus !== undefined &&
+                    !credentialStatus.available &&
+                    (credentialStatus.modelProviders?.length ?? 0) === 0
+                      ? { color: 'var(--drw-danger)' }
+                      : undefined
+                  }
+                >
+                  {credentialStatus === undefined
+                    ? t('settings.credentials.statusLoading')
+                    : credentialStatus.available
+                      ? t('settings.credentials.available', {
+                          provider: credentialStatus.provider,
+                          source: credentialStatus.source ?? '',
+                        })
+                      : (credentialStatus.modelProviders?.length ?? 0) > 0
+                        ? t('settings.credentials.deepseekMissingWithProviders')
+                        : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
+                </span>
+                {(credentialStatus?.modelProviders?.length ?? 0) > 0 && (
+                  <span className="drw-hint">
+                    {t('settings.credentials.modelProviders', {
+                      providers: (credentialStatus?.modelProviders ?? []).join(', '),
+                    })}
+                  </span>
+                )}
+              </>
             )}
             <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[credentialMode])}</span>
             {credentialMode !== 'remote-native' && (

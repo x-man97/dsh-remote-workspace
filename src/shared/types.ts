@@ -64,6 +64,8 @@ export interface CredentialStatus {
   available: boolean
   kind?: 'api-key'
   source?: string
+  /** Locally configured third-party model provider ids (`llm-pi-ai`), proxied or injected by credential mode. */
+  modelProviders?: string[]
 }
 
 export type MachineState =

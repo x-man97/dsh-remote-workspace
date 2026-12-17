@@ -33,6 +33,14 @@ import {
 } from './credential/local-credentials.js'
 import { credentialProxyBaseUrl, LocalCredentialProxy } from './credential/proxy.js'
 import { ServiceError } from './errors.js'
+import {
+  isProxyableModelProvider,
+  localEnvProviderEnv as buildLocalModelProviderEnv,
+  proxyProviderEnv as buildProxyModelProviderEnv,
+  readLocalModelProviders,
+  syncRemoteModelProviders,
+  type LocalModelProvider,
+} from './model-providers.js'
 import type { HostLocale, HostMessageKey, Translator } from './i18n.js'
 import { OperationManager, type OperationHandle } from './operations.js'
 import type { HostPaths } from './paths.js'
@@ -138,12 +146,15 @@ export class RemoteWorkspaceService {
 
   getCredentialStatus(t: Translator): CredentialStatus {
     const credential = resolveLocalDeepSeekCredential(this.paths.localHome)
-    if (credential === undefined) return { provider: 'DeepSeek', available: false }
+    const modelProviders = this.localModelProviders().map((provider) => provider.id)
+    const providerInfo = modelProviders.length > 0 ? { modelProviders } : {}
+    if (credential === undefined) return { provider: 'DeepSeek', available: false, ...providerInfo }
     return {
       provider: 'DeepSeek',
       available: true,
       kind: credential.kind,
       source: t(CREDENTIAL_SOURCE_KEYS[credential.source]),
+      ...providerInfo,
     }
   }
 
@@ -478,14 +489,57 @@ export class RemoteWorkspaceService {
     return this.resolveMachine(machineId, t)
   }
 
+  private localModelProviders(): LocalModelProvider[] {
+    return readLocalModelProviders(
+      join(this.paths.profileDir, 'cordis.patch.yml'),
+      join(this.paths.localHome, 'cordis.patch.yml'),
+    )
+  }
+
+  private modelProviderEnv(
+    mode: CredentialMode,
+    machineId: string,
+    providers: LocalModelProvider[],
+  ): Record<string, string> {
+    if (mode === 'local-env') return buildLocalModelProviderEnv(providers, this.paths.localHome)
+    if (mode === 'local-proxy') return buildProxyModelProviderEnv(providers, credentialPlaceholderToken(machineId))
+    return {}
+  }
+
+  private async syncModelProviders(
+    transport: RemoteTransport,
+    paths: RemotePaths,
+    mode: CredentialMode,
+    remoteCredentialPort: number | undefined,
+    providers: LocalModelProvider[],
+    log: (line: string) => void,
+    t: Translator,
+  ): Promise<{ changed: boolean }> {
+    let proxyOrigin: string | undefined
+    if (mode === 'local-proxy') {
+      if (remoteCredentialPort === undefined) throw new Error(t('credential.error.proxyNotReady'))
+      proxyOrigin = `http://127.0.0.1:${remoteCredentialPort}`
+    }
+    const result = await syncRemoteModelProviders(transport, paths, {
+      mode,
+      providers,
+      ...(proxyOrigin === undefined ? {} : { proxyOrigin }),
+      log,
+      t,
+    })
+    return { changed: result.changed }
+  }
+
   private installEnv(
     mode: CredentialMode,
     cfg: { installNetwork: InstallNetwork; npmRegistry: string },
     proxyPort: number | undefined,
     credentialProxy?: { remotePort: number; placeholderToken: string },
+    providerEnv: Record<string, string> = {},
   ): Record<string, string> {
     return {
       ...this.credentialEnv(mode),
+      ...providerEnv,
       ...(credentialProxy === undefined
         ? {}
         : {
@@ -578,6 +632,7 @@ export class RemoteWorkspaceService {
 
     const settings = this.getSettings()
     const machineCfg = this.machineConfigFor(machineId)
+    const localProviders = this.localModelProviders()
     const isWsl = machine.source === 'wsl'
     const stepSsh = op?.addStep(isWsl ? t('connect.step.wsl') : t('connect.step.ssh'))
     const stepNetwork = op?.addStep(t('connect.step.network'))
@@ -590,6 +645,7 @@ export class RemoteWorkspaceService {
     let transport: RemoteTransport | undefined
     let credentialProxy: LocalCredentialProxy | undefined
     let credentialForward: ReverseForward | undefined
+    let remoteCredentialPort: number | undefined
     try {
       op?.step(stepSsh ?? '', 'running')
       transport = await this.connectTransport(machine, t)
@@ -652,15 +708,20 @@ export class RemoteWorkspaceService {
       if (machineCfg.credentialMode === 'local-proxy') {
         op?.step(stepCredential ?? '', 'running')
         const resolved = resolveLocalDeepSeekCredential(this.paths.localHome)
-        if (resolved === undefined) throw new ServiceError('NO_LOCAL_CREDENTIAL', t('credential.error.missingLocal'))
-        credentialProxy = new LocalCredentialProxy(this.paths.localHome, t)
+        const proxyableProviders = localProviders.filter(isProxyableModelProvider)
+        if (resolved === undefined && proxyableProviders.length === 0) {
+          throw new ServiceError('NO_LOCAL_CREDENTIAL', t('credential.error.missingLocal'))
+        }
+        credentialProxy = new LocalCredentialProxy(this.paths.localHome, t, this.paths.profileDir)
         await credentialProxy.start()
         credentialForward = new ReverseForward(transport, this.getPreferredCredentialPort(machineId), t)
-        const remoteCredentialPort = await credentialForward.start(credentialProxy.port)
+        remoteCredentialPort = await credentialForward.start(credentialProxy.port)
         this.savePreferredCredentialPort(machineId, remoteCredentialPort)
         session.credentialProxy = credentialProxy
         session.credentialForward = credentialForward
-        op?.log(t('connect.log.credentialSource', { source: t(CREDENTIAL_SOURCE_KEYS[resolved.source]) }))
+        if (resolved !== undefined) {
+          op?.log(t('connect.log.credentialSource', { source: t(CREDENTIAL_SOURCE_KEYS[resolved.source]) }))
+        }
         op?.log(t('connect.log.credentialProxy', { port: remoteCredentialPort }))
         op?.step(
           stepCredential ?? '',
@@ -682,6 +743,15 @@ export class RemoteWorkspaceService {
       if (session.proxyTunnel !== undefined) {
         op?.log(t('connect.log.proxyHitsProvision', { count: session.proxyTunnel.hits }))
       }
+      const providerSync = await this.syncModelProviders(
+        transport,
+        rpaths,
+        machineCfg.credentialMode,
+        remoteCredentialPort,
+        localProviders,
+        (line) => op?.log(line),
+        t,
+      )
       session.runtime = runtime
       session.paths = rpaths
       op?.step(
@@ -709,15 +779,25 @@ export class RemoteWorkspaceService {
           machineCfg.credentialMode !== 'local-proxy' ||
           (run.credentialProxyPort ?? 0) === (credentialForward?.remotePort ?? 0)
         const sameCredential = sameCredentialMode && sameCredentialPort
-        if (alive && run.version === runtime.version && run.localPort === localPort && sameNetwork && sameCredential) {
+        const sameModelProviders = !providerSync.changed
+        if (
+          alive &&
+          run.version === runtime.version &&
+          run.localPort === localPort &&
+          sameNetwork &&
+          sameCredential &&
+          sameModelProviders
+        ) {
           reused = true
           op?.log(t('connect.log.reuseInstance', { pid: run.pid, port: run.remotePort }))
         } else if (alive) {
-          const reason = !sameCredential
-            ? t('connect.reason.credentialChanged')
-            : !sameNetwork
-              ? t('connect.reason.networkChanged')
-              : t('connect.reason.runtimeChanged')
+          const reason = !sameModelProviders
+            ? t('connect.reason.modelProvidersChanged')
+            : !sameCredential
+              ? t('connect.reason.credentialChanged')
+              : !sameNetwork
+                ? t('connect.reason.networkChanged')
+                : t('connect.reason.runtimeChanged')
           op?.log(t('connect.log.configMismatch', { reason }))
           await stopRuntime(transport, rpaths)
           run = undefined
@@ -737,8 +817,15 @@ export class RemoteWorkspaceService {
                 remotePort: credentialForward.remotePort,
                 placeholderToken: credentialPlaceholderToken(machineId),
               }
+        const providerEnv = this.modelProviderEnv(machineCfg.credentialMode, machineId, localProviders)
         run = await startRuntime(transport, rpaths, runtime, localPort, {
-          extraEnv: this.installEnv(machineCfg.credentialMode, machineCfg, expectedProxyPort, proxyCredential),
+          extraEnv: this.installEnv(
+            machineCfg.credentialMode,
+            machineCfg,
+            expectedProxyPort,
+            proxyCredential,
+            providerEnv,
+          ),
           t,
           ...(expectedProxyPort === undefined ? {} : { proxyPort: expectedProxyPort }),
           ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
@@ -1135,8 +1222,10 @@ export class RemoteWorkspaceService {
         placeholderToken: credentialPlaceholderToken(session.status.machineId),
       }
     }
+    const localProviders = this.localModelProviders()
+    const providerEnv = this.modelProviderEnv(mode, session.status.machineId, localProviders)
     const run = await startRuntime(transport, session.paths, session.runtime, session.run.localPort, {
-      extraEnv: this.installEnv(mode, cfg, proxyPort, proxyCredential),
+      extraEnv: this.installEnv(mode, cfg, proxyPort, proxyCredential, providerEnv),
       t,
       ...(proxyPort === undefined ? {} : { proxyPort }),
       ...(cfg.npmRegistry === '' ? {} : { npmRegistry: cfg.npmRegistry }),

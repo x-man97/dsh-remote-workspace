@@ -1,10 +1,22 @@
 import http from 'node:http'
 import https from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 
 import type { Translator } from '../i18n.js'
-import { resolveLocalDeepSeekCredential, resolveLocalDeepSeekUpstream } from './local-credentials.js'
+import {
+  MODEL_PROVIDER_PROXY_PREFIX,
+  modelProviderApiKeyRef,
+  modelProviderBaseUrl,
+  readLocalModelProviders,
+  type LocalModelProvider,
+} from '../model-providers.js'
+import {
+  resolveLocalCredentialValue,
+  resolveLocalDeepSeekCredential,
+  resolveLocalDeepSeekUpstream,
+} from './local-credentials.js'
 
 /** Path prefix the remote runtime's `DEEPSEEK_BASE_URL` points at through the SSH reverse tunnel. */
 export const CREDENTIAL_PROXY_PREFIX = '/deepseek'
@@ -50,6 +62,8 @@ const DROP_REQUEST_HEADERS = new Set([
   // placeholder credentials from the remote runtime — always replaced locally
   'x-api-key',
   'authorization',
+  'x-goog-api-key',
+  'api-key',
   'x-dsh-auth-token',
   'x-client-platform',
   'x-client-version',
@@ -82,6 +96,7 @@ export class LocalCredentialProxy {
   constructor(
     private readonly localHome: string,
     private readonly t: Translator,
+    private readonly profileDir?: string,
   ) {}
 
   start(): Promise<void> {
@@ -111,36 +126,122 @@ export class LocalCredentialProxy {
     })
   }
 
+  private fail(res: ServerResponse, status: number, message: string): void {
+    this.lastError = message
+    if (!res.headersSent) res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+    res.end(JSON.stringify({ error: { type: 'credential_proxy_error', message } }))
+  }
+
+  private localProviders(): LocalModelProvider[] {
+    if (this.profileDir === undefined) return []
+    return readLocalModelProviders(join(this.profileDir, 'cordis.patch.yml'), join(this.localHome, 'cordis.patch.yml'))
+  }
+
   private handle(req: IncomingMessage, res: ServerResponse): void {
-    const fail = (status: number, message: string): void => {
-      this.lastError = message
-      if (!res.headersSent) res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ error: { type: 'credential_proxy_error', message } }))
-    }
     const rawUrl = req.url ?? '/'
     const barePrefix = rawUrl === CREDENTIAL_PROXY_PREFIX
     const prefixed = rawUrl.startsWith(`${CREDENTIAL_PROXY_PREFIX}/`) || rawUrl.startsWith(`${CREDENTIAL_PROXY_PREFIX}?`)
-    if (!barePrefix && !prefixed) {
-      fail(404, this.t('credentialProxy.error.unknownPath', { path: rawUrl.slice(0, 80) }))
+    if (barePrefix || prefixed) {
+      this.handleDeepSeek(req, res, rawUrl, barePrefix)
       return
     }
+    if (
+      rawUrl === MODEL_PROVIDER_PROXY_PREFIX ||
+      rawUrl.startsWith(`${MODEL_PROVIDER_PROXY_PREFIX}/`) ||
+      rawUrl.startsWith(`${MODEL_PROVIDER_PROXY_PREFIX}?`)
+    ) {
+      this.handleModelProvider(req, res, rawUrl)
+      return
+    }
+    this.fail(res, 404, this.t('credentialProxy.error.unknownPath', { path: rawUrl.slice(0, 80) }))
+  }
+
+  private handleDeepSeek(req: IncomingMessage, res: ServerResponse, rawUrl: string, barePrefix: boolean): void {
     const suffix = barePrefix ? '/' : rawUrl.slice(CREDENTIAL_PROXY_PREFIX.length)
     const upstreamBase = resolveLocalDeepSeekUpstream(this.localHome)
     let target: URL
     try {
       target = new URL(joinUpstreamTarget(upstreamBase, suffix))
     } catch {
-      fail(502, this.t('credentialProxy.error.upstreamUrl', { url: upstreamBase }))
+      this.fail(res, 502, this.t('credentialProxy.error.upstreamUrl', { url: upstreamBase }))
       return
     }
     const credential = resolveLocalDeepSeekCredential(this.localHome)
     if (credential === undefined) {
-      fail(502, this.t('credentialProxy.error.noCredential'))
+      this.fail(res, 502, this.t('credentialProxy.error.noCredential'))
       return
     }
-
-    this.hits += 1
     this.lastPath = suffix
+    this.forward(req, res, target, credential.headers)
+  }
+
+  private handleModelProvider(req: IncomingMessage, res: ServerResponse, rawUrl: string): void {
+    const afterPrefix = rawUrl.slice(MODEL_PROVIDER_PROXY_PREFIX.length)
+    if (!afterPrefix.startsWith('/')) {
+      this.fail(res, 404, this.t('credentialProxy.error.unknownPath', { path: rawUrl.slice(0, 80) }))
+      return
+    }
+    const rest = afterPrefix.slice(1)
+    const cut = rest.search(/[/?]/)
+    const encodedId = cut === -1 ? rest : rest.slice(0, cut)
+    const suffixRaw = cut === -1 ? '' : rest.slice(cut)
+    let providerId: string
+    try {
+      providerId = decodeURIComponent(encodedId)
+    } catch {
+      this.fail(res, 400, this.t('credentialProxy.error.badProviderPath'))
+      return
+    }
+    if (providerId === '') {
+      this.fail(res, 404, this.t('credentialProxy.error.unknownPath', { path: rawUrl.slice(0, 80) }))
+      return
+    }
+    const suffix = suffixRaw === '' ? '/' : suffixRaw.startsWith('/') ? suffixRaw : `/${suffixRaw}`
+    const provider = this.localProviders().find((item) => item.id === providerId)
+    if (provider === undefined) {
+      this.fail(res, 404, this.t('credentialProxy.error.unknownProvider', { provider: providerId }))
+      return
+    }
+    const base = modelProviderBaseUrl(provider.config)
+    if (base === undefined) {
+      this.fail(
+        res,
+        502,
+        this.t('credentialProxy.error.providerUrl', { provider: providerId, url: String(provider.config.baseURL ?? '') }),
+      )
+      return
+    }
+    let target: URL
+    try {
+      target = new URL(`${base}${suffix}`)
+    } catch {
+      this.fail(res, 502, this.t('credentialProxy.error.providerUrl', { provider: providerId, url: base }))
+      return
+    }
+    const authHeaders: Record<string, string> = {}
+    const ref = modelProviderApiKeyRef(provider)
+    if (ref !== undefined) {
+      const resolved = resolveLocalCredentialValue(this.localHome, ref)
+      if (resolved === undefined) {
+        this.fail(res, 502, this.t('credentialProxy.error.noProviderCredential', { provider: providerId, ref }))
+        return
+      }
+      const api = typeof provider.config.api === 'string' ? provider.config.api : ''
+      if (api === 'anthropic-messages') authHeaders['x-api-key'] = resolved.value
+      else if (api === 'google-generative-ai') authHeaders['x-goog-api-key'] = resolved.value
+      else authHeaders.authorization = `Bearer ${resolved.value}`
+    }
+    this.lastPath = `${providerId}${suffix}`
+    this.forward(req, res, target, authHeaders)
+  }
+
+  private forward(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target: URL,
+    authHeaders: Record<string, string>,
+  ): void {
+    this.hits += 1
     this.lastError = ''
     const headers: http.OutgoingHttpHeaders = {}
     for (const [key, value] of Object.entries(req.headers)) {
@@ -149,7 +250,7 @@ export class LocalCredentialProxy {
     }
     headers.host = target.host
     headers.connection = 'close'
-    Object.assign(headers, credential.headers)
+    Object.assign(headers, authHeaders)
 
     const client = target.protocol === 'https:' ? https : http
     const upstreamReq = client.request(
@@ -174,7 +275,7 @@ export class LocalCredentialProxy {
       },
     )
     upstreamReq.on('error', (error: Error) => {
-      if (!res.headersSent) fail(502, this.t('credentialProxy.error.upstreamFailed', { message: error.message }))
+      if (!res.headersSent) this.fail(res, 502, this.t('credentialProxy.error.upstreamFailed', { message: error.message }))
       else {
         this.lastError = error.message
         res.destroy()

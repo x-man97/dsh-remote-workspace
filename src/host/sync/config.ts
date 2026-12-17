@@ -20,7 +20,7 @@ const jsTag = {
 }
 
 // yaml's tag typings don't model custom scalar tags well; runtime behavior is validated by tests.
-const YAML_OPTIONS: any = { customTags: [jsTag] }
+export const YAML_OPTIONS: any = { customTags: [jsTag] }
 
 function entryNameOf(item: unknown): string | undefined {
   if (!isMap(item)) return undefined
@@ -61,7 +61,7 @@ export function readLocalPatchEntries(patchPath: string, packageName: string): C
   return entries
 }
 
-function sequenceOf(doc: Document): YAMLSeq {
+export function sequenceOf(doc: Document): YAMLSeq {
   if (isSeq(doc.contents)) return doc.contents
   const seq = new YAMLSeq()
   doc.contents = seq

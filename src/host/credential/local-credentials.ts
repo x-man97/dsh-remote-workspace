@@ -10,6 +10,12 @@ export interface ResolvedDeepSeekCredential {
   source: DeepSeekCredentialSource
 }
 
+export interface ResolvedLocalCredential {
+  kind: 'api-key'
+  value: string
+  source: DeepSeekCredentialSource
+}
+
 function readEnvFile(path: string): Record<string, string> {
   const result: Record<string, string> = {}
   if (!existsSync(path)) return result
@@ -32,35 +38,40 @@ function readEnvFile(path: string): Record<string, string> {
 }
 
 /**
+ * Resolve one local credential reference following the local credentials precedence:
+ * `.credentials.yaml` refs → launch env → `$DSH_HOME/.env`. Only string API keys are supported.
+ */
+export function resolveLocalCredentialValue(localHome: string, ref: string): ResolvedLocalCredential | undefined {
+  const name = ref.trim()
+  if (name === '') return undefined
+  const credentialsFile = join(localHome, '.credentials.yaml')
+  if (existsSync(credentialsFile)) {
+    try {
+      const doc = parse(readFileSync(credentialsFile, 'utf8')) as { refs?: Record<string, unknown> }
+      const stored = doc?.refs?.[name]
+      const value = typeof stored === 'string' ? stored.trim() : ''
+      if (value !== '') return { kind: 'api-key', value, source: 'credentials-file' }
+    } catch {
+      // ignore unreadable credentials file
+    }
+  }
+  const envValue = process.env[name]?.trim() ?? ''
+  if (envValue !== '') return { kind: 'api-key', value: envValue, source: 'env' }
+  const envFile = readEnvFile(join(localHome, '.env'))
+  const fileValue = envFile[name]?.trim() ?? ''
+  if (fileValue !== '') return { kind: 'api-key', value: fileValue, source: 'dotenv' }
+  return undefined
+}
+
+/**
  * Resolve the local DSH's DeepSeek API key, following the local credentials precedence:
  * `.credentials.yaml` refs → launch env → `$DSH_HOME/.env`.
  * Only API keys are supported; DeepSeek account sign-in is intentionally not used.
  */
 export function resolveLocalDeepSeekCredential(localHome: string): ResolvedDeepSeekCredential | undefined {
-  let refs: Record<string, unknown> = {}
-  const credentialsFile = join(localHome, '.credentials.yaml')
-  if (existsSync(credentialsFile)) {
-    try {
-      const doc = parse(readFileSync(credentialsFile, 'utf8')) as { refs?: Record<string, unknown> }
-      refs = doc?.refs ?? {}
-    } catch {
-      // ignore unreadable credentials file
-    }
-  }
-  const storedKey = typeof refs.DEEPSEEK_API_KEY === 'string' ? refs.DEEPSEEK_API_KEY.trim() : ''
-  if (storedKey !== '') {
-    return { kind: 'api-key', headers: { 'x-api-key': storedKey }, source: 'credentials-file' }
-  }
-  const envKey = process.env.DEEPSEEK_API_KEY?.trim() ?? ''
-  if (envKey !== '') {
-    return { kind: 'api-key', headers: { 'x-api-key': envKey }, source: 'env' }
-  }
-  const envFile = readEnvFile(join(localHome, '.env'))
-  const fileKey = envFile.DEEPSEEK_API_KEY?.trim() ?? ''
-  if (fileKey !== '') {
-    return { kind: 'api-key', headers: { 'x-api-key': fileKey }, source: 'dotenv' }
-  }
-  return undefined
+  const resolved = resolveLocalCredentialValue(localHome, 'DEEPSEEK_API_KEY')
+  if (resolved === undefined) return undefined
+  return { kind: 'api-key', headers: { 'x-api-key': resolved.value }, source: resolved.source }
 }
 
 /** Upstream Messages root used by the local DSH (`DEEPSEEK_BASE_URL` or the official endpoint). */

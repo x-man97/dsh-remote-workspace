@@ -196,15 +196,19 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.credentials.hint.remoteNative':
     'Use the remote managed home\'s own credentials: configure them under Models in the remote window, or inject remote-side environment variables at launch; local keys are never sent to the remote.',
   'settings.credentials.hint.localEnv':
-    'Inject this machine\'s DeepSeek API key into the remote runtime launch environment (process env only, not written to disk); API key only (.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
+    'Inject this machine\'s model credential environment variables into the remote runtime launch (DeepSeek API key and keys referenced by locally configured third-party model providers; process env only, not written to disk), and inject local third-party provider (llm-pi-ai) configs into the remote profile; API key only (.credentials.yaml refs → environment variables → $DSH_HOME/.env), account sign-in is not supported; takes effect on the next connection.',
   'settings.credentials.hint.localProxy':
-    'A reverse tunnel forwards remote model requests back to the local credential proxy, which injects the real API key; the real key never leaves this machine and the remote only keeps a placeholder credential plus a baseURL redirect; API key only, account sign-in is not supported; requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
+    'A reverse tunnel forwards remote model requests back to the local credential proxy: DeepSeek requests get the real API key injected from local credentials, while locally configured third-party model providers (llm-pi-ai, with a baseURL) are forwarded through the proxy with real keys injected for their protocol; the real key never leaves this machine and the remote only keeps placeholder credentials plus rewritten baseURLs; API key only, account sign-in is not supported; requires the local DSH host to stay running — model calls fail when the tunnel is down; takes effect on the next connection.',
   'settings.credentials.accountUnsupported':
     'Note: local credential configuration does not support DeepSeek account sign-in; use an API key (DEEPSEEK_API_KEY or local .credentials.yaml refs).',
   'settings.credentials.statusLoading': 'Checking local credential…',
   'settings.credentials.available': '{provider} local credential: available (source: {source})',
   'settings.credentials.unavailable':
     '{provider} local credential: unavailable (no API key found; account sign-in is not supported — set DEEPSEEK_API_KEY or configure local .credentials.yaml)',
+  'settings.credentials.deepseekMissingWithProviders':
+    'DeepSeek local credential: unavailable (configured third-party model providers will still be proxied/injected)',
+  'settings.credentials.modelProviders':
+    'Local third-party model providers: {providers} (proxied/injected according to the credential mode)',
   'settings.sync.title': 'Plugin Sync Defaults',
   'settings.sync.config': 'Sync config by default (cordis.patch.yml plugin entries)',
   'settings.sync.data': 'Sync data by default (plugin data directories; SQLite uses consistent snapshots)',

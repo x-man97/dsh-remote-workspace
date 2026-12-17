@@ -194,15 +194,18 @@ export const zh = {
   'settings.credentials.hint.remoteNative':
     '使用远端托管 home 自己的凭据：在远端窗口的 Models 中配置，或启动时注入远端侧自有环境变量；不会把本机密钥带到远端。',
   'settings.credentials.hint.localEnv':
-    '启动远端运行时注入本机 DeepSeek API Key 环境变量（只存在远端进程环境，不落盘）；仅支持 API Key（.credentials.yaml refs → DEEPSEEK_API_KEY → $DSH_HOME/.env），不支持账号登录；修改后下次连接生效。',
+    '启动远端运行时注入本机模型凭据环境变量（DeepSeek API Key 及本地已配置第三方模型提供商引用的密钥；只存在远端进程环境，不落盘），并把本地第三方模型提供商（llm-pi-ai）配置注入远端 profile；仅支持 API Key（.credentials.yaml refs → 环境变量 → $DSH_HOME/.env），不支持账号登录；修改后下次连接生效。',
   'settings.credentials.hint.localProxy':
-    '反向隧道把远端模型请求转发回本机凭据代理，由本机注入真实 API Key；真实密钥不出本机，远端只保留占位凭据与 baseURL 重定向；仅支持 API Key、不支持账号登录；需保持本地 DSH 运行，断开隧道后远端模型调用失败；修改后下次连接生效。',
+    '反向隧道把远端模型请求转发回本机凭据代理：DeepSeek 请求按本机凭据注入真实 API Key，本地已配置的第三方模型提供商（llm-pi-ai，需声明 baseURL）经代理转发并注入对应协议的真实密钥；真实密钥不出本机，远端只保留占位凭据与重定向后的 baseURL；仅支持 API Key、不支持账号登录；需保持本地 DSH 运行，断开隧道后远端模型调用失败；修改后下次连接生效。',
   'settings.credentials.accountUnsupported':
     '注意：本地凭据配置不支持 DeepSeek 账号登录，请使用 API Key（DEEPSEEK_API_KEY 或本地 .credentials.yaml refs）。',
   'settings.credentials.statusLoading': '正在检查本机凭据…',
   'settings.credentials.available': '{provider} 本机凭据：可用（来源：{source}）',
   'settings.credentials.unavailable':
     '{provider} 本机凭据：不可用（未找到 API Key；不支持账号登录，请配置 DEEPSEEK_API_KEY 或本地 .credentials.yaml）',
+  'settings.credentials.deepseekMissingWithProviders':
+    '本机 DeepSeek 凭据：不可用（仍会按所选模式代理/注入已配置的第三方模型提供商）',
+  'settings.credentials.modelProviders': '本机第三方模型提供商：{providers}（将随凭据模式代理/注入到远端）',
   'settings.sync.title': '插件同步默认值',
   'settings.sync.config': '默认同步配置（cordis.patch.yml 插件条目）',
   'settings.sync.data': '默认同步数据（插件数据目录，SQLite 走一致快照）',
