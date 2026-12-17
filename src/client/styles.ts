@@ -105,11 +105,13 @@ const CSS = `
 .drw-log-detail { margin-bottom: 0; }
 @media (max-width: 900px) { .drw-logs-layout { grid-template-columns: 1fr; } }
 html { --drw-shell-h: max(36px, var(--dsh-frame-top-clearance, 0px)); }
-body.drw-has-shell #root { padding-top: var(--drw-shell-h); box-sizing: border-box; }
+/* Windows desktop: the AppFrame already pads its own 40px caption band (and its drag strip stays there);
+   shifting #root too would move that native drag region down onto the remote webview and swallow clicks. */
+html:not([data-windows-titlebar]) body.drw-has-shell #root { padding-top: var(--drw-shell-h); box-sizing: border-box; }
 .drw-shell-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--drw-shell-h); z-index: 3210; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; background: var(--dsw-alias-bg-layer-2, #f1f2f5); border-bottom: 1px solid var(--dsw-alias-border-l3, #dfe2e8); color: var(--dsw-alias-label-primary, #18202c); font: 12.5px/1 var(--dsh-font-family-content, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); box-sizing: border-box; -webkit-app-region: drag; }
 html[data-platform="darwin"] .drw-shell-bar { padding-left: 78px; }
-html[data-windows-titlebar] .drw-shell-bar { padding-right: 140px; }
-html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { padding-right: 10px; }
+html[data-windows-titlebar] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 140px; }
+html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 10px; }
 .drw-shell-bar button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
 .drw-shell-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; -webkit-app-region: no-drag; }
 .drw-shell-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid transparent; border-bottom: none; background: transparent; color: var(--dsw-alias-label-secondary, #667085); border-radius: 8px 8px 0 0; cursor: pointer; white-space: nowrap; font-size: 12.5px; }

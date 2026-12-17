@@ -27,6 +27,31 @@ interface WebviewElement extends HTMLElement {
 const READY_PROBE =
   '(document.getElementById("root")?.childElementCount ?? 0) || (document.getElementById("app")?.childElementCount ?? 0)'
 
+/**
+ * Right edge (px) of the controls DSH itself pins to the Windows caption strip: the sidebar
+ * toggle, the collapsed-mode New Session button and the preload's "Application / Edit" menubar.
+ * They sit above the overlay layer, so the remote tab bar reserves this width on its left.
+ */
+function measureWindowsCaptionLead(): number {
+  const root = document.documentElement
+  if (!root.hasAttribute('data-windows-titlebar')) return 0
+  let right = 0
+  const consider = (el: Element | null): boolean => {
+    if (el === null) return false
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return false
+    right = Math.max(right, rect.right)
+    return true
+  }
+  consider(document.querySelector('[data-sidebar-toggle]'))
+  const menuVisible = consider(document.querySelector('[data-windows-menu]'))
+  if (!menuVisible && document.querySelector('[data-sidebar-collapsed]') !== null) {
+    // Fullscreen hides the caption menubar, but the collapsed sidebar's fixed New Session button stays.
+    right = Math.max(right, 84)
+  }
+  return right > 0 ? Math.ceil(right) + 8 : 12
+}
+
 function RemoteWebview(props: {
   tab: RemoteTab
   active: boolean
@@ -169,6 +194,63 @@ export function RemoteWindow(props: {
   const hasTabs = props.tabs.length > 0
   useEffect(() => {
     document.body.classList.toggle('drw-has-shell', hasTabs)
+  }, [hasTabs])
+  // Windows desktop: keep the tab bar clear of the DSH caption controls that share the top strip.
+  useEffect(() => {
+    if (!hasTabs) return
+    const root = document.documentElement
+    if (!root.hasAttribute('data-windows-titlebar')) return
+    let raf = 0
+    let menuEl: HTMLElement | null = null
+    let menuResize: ResizeObserver | undefined
+    const apply = (): void => {
+      raf = 0
+      root.style.setProperty('--drw-shell-lead', `${measureWindowsCaptionLead()}px`)
+    }
+    const schedule = (): void => {
+      if (raf === 0) raf = window.requestAnimationFrame(apply)
+    }
+    const watchMenu = (): void => {
+      const menu = document.querySelector<HTMLElement>('[data-windows-menu]')
+      if (menu === menuEl) return
+      menuResize?.disconnect()
+      menuEl = menu
+      if (menu !== null && typeof ResizeObserver === 'function') {
+        menuResize = new ResizeObserver(schedule)
+        menuResize.observe(menu)
+      }
+      schedule()
+    }
+    apply()
+    watchMenu()
+    // Locale switches resize the menubar (ResizeObserver); back it with a late re-measure for slow mounts.
+    const settle = window.setTimeout(schedule, 500)
+    // The menubar host is appended to <body> by the desktop preload.
+    const menuObserver = new MutationObserver(() => {
+      watchMenu()
+      schedule()
+    })
+    menuObserver.observe(document.body, { childList: true })
+    // Sidebar collapse moves the menubar and swaps which fixed buttons share the strip.
+    const collapseObserver = new MutationObserver(schedule)
+    collapseObserver.observe(document.body, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ['data-sidebar-collapsed'],
+    })
+    const rootObserver = new MutationObserver(schedule)
+    rootObserver.observe(root, { attributes: true, attributeFilter: ['data-fullscreen', 'data-windows-titlebar'] })
+    window.addEventListener('resize', schedule)
+    return () => {
+      window.clearTimeout(settle)
+      if (raf !== 0) window.cancelAnimationFrame(raf)
+      menuResize?.disconnect()
+      menuObserver.disconnect()
+      collapseObserver.disconnect()
+      rootObserver.disconnect()
+      window.removeEventListener('resize', schedule)
+      root.style.removeProperty('--drw-shell-lead')
+    }
   }, [hasTabs])
   useEffect(
     () => () => {
