@@ -16,6 +16,8 @@ export const en: Record<keyof typeof zh, string> = {
   'error.invalidHost': 'Host address must not be empty or contain whitespace',
   'error.invalidPort': 'Port must be between 1 and 65535',
   'error.invalidUser': 'Username must not be empty',
+  'error.invalidName': 'Display name must not be empty',
+  'error.notEditable': 'WSL hosts do not support editing SSH connection settings',
   'error.notRemovable': 'Hosts from ~/.ssh/config cannot be removed here',
   'error.invalidNetwork': 'npm network mode must be tunnel or direct',
   'error.registryNotString': 'npm registry must be a string',

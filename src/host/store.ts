@@ -27,6 +27,50 @@ export interface MachineConfigRecord {
   credentialMode?: CredentialMode
 }
 
+export interface HostOverride {
+  name?: string
+  host?: string
+  port?: number
+  user?: string
+  identityFile?: string
+}
+
+export interface MachineSecretRecord {
+  password?: string
+}
+
+function normalizeHostOverrides(raw: unknown): Record<string, HostOverride> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const result: Record<string, HostOverride> = {}
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
+    const record = value as Record<string, unknown>
+    const entry: HostOverride = {}
+    if (typeof record.name === 'string' && record.name.trim() !== '') entry.name = record.name.trim()
+    if (typeof record.host === 'string' && record.host.trim() !== '') entry.host = record.host.trim()
+    if (typeof record.port === 'number' && Number.isInteger(record.port) && record.port > 0 && record.port <= 65535) {
+      entry.port = record.port
+    }
+    if (typeof record.user === 'string' && record.user.trim() !== '') entry.user = record.user.trim()
+    if (typeof record.identityFile === 'string' && record.identityFile.trim() !== '') {
+      entry.identityFile = record.identityFile.trim()
+    }
+    if (Object.keys(entry).length > 0) result[id] = entry
+  }
+  return result
+}
+
+function normalizeMachineSecrets(raw: unknown): Record<string, MachineSecretRecord> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const result: Record<string, MachineSecretRecord> = {}
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
+    const password = (value as Record<string, unknown>).password
+    if (typeof password === 'string' && password !== '') result[id] = { password }
+  }
+  return result
+}
+
 export class JsonFile<T> {
   constructor(
     private readonly path: string,
@@ -61,6 +105,8 @@ export interface LocalStore {
   proxyPorts: JsonFile<Record<string, number>>
   credentialPorts: JsonFile<Record<string, number>>
   hiddenHosts: JsonFile<string[]>
+  hostOverrides: JsonFile<Record<string, HostOverride>>
+  machineSecrets: JsonFile<Record<string, MachineSecretRecord>>
 }
 
 function normalizeHiddenHosts(raw: unknown): string[] {
@@ -167,6 +213,16 @@ export function createLocalStore(dataDir: string): LocalStore {
           : {},
     ),
     hiddenHosts: new JsonFile<string[]>(join(dataDir, 'hidden-hosts.json'), () => [], normalizeHiddenHosts),
+    hostOverrides: new JsonFile<Record<string, HostOverride>>(
+      join(dataDir, 'host-overrides.json'),
+      () => ({}),
+      normalizeHostOverrides,
+    ),
+    machineSecrets: new JsonFile<Record<string, MachineSecretRecord>>(
+      join(dataDir, 'machine-secrets.json'),
+      () => ({}),
+      normalizeMachineSecrets,
+    ),
   }
 }
 

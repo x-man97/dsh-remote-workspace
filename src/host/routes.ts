@@ -101,6 +101,16 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
             ...(typeof body.port === 'number' ? { port: body.port } : {}),
             ...(typeof body.user === 'string' ? { user: body.user } : {}),
             ...(typeof body.identityFile === 'string' ? { identityFile: body.identityFile } : {}),
+            ...(typeof body.password === 'string' ? { password: body.password } : {}),
+            ...(body.installNetwork === 'direct' || body.installNetwork === 'tunnel'
+              ? { installNetwork: body.installNetwork }
+              : {}),
+            ...(typeof body.npmRegistry === 'string' ? { npmRegistry: body.npmRegistry } : {}),
+            ...(body.credentialMode === 'local-env' ||
+            body.credentialMode === 'local-proxy' ||
+            body.credentialMode === 'remote-native'
+              ? { credentialMode: body.credentialMode }
+              : {}),
           },
           t,
         ),
@@ -121,6 +131,25 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
       requestBody: 'buffered',
       fetch: handler(async (_request, body, t) =>
         service.setMachineHidden(requireString(body, 'machineId', t), body.hidden === true, t),
+      ),
+    },
+    {
+      path: `${ROUTE_PREFIX}/machines/connection`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) =>
+        service.updateMachineConnection(
+          requireString(body, 'machineId', t),
+          {
+            ...(typeof body.name === 'string' ? { name: body.name } : {}),
+            ...(typeof body.host === 'string' ? { host: body.host } : {}),
+            ...(typeof body.port === 'number' ? { port: body.port } : {}),
+            ...(typeof body.user === 'string' ? { user: body.user } : {}),
+            ...(typeof body.identityFile === 'string' ? { identityFile: body.identityFile } : {}),
+            ...(typeof body.password === 'string' ? { password: body.password } : {}),
+          },
+          t,
+        ),
       ),
     },
     {

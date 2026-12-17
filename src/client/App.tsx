@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 
-import type { CredentialMode, MachineStateView } from '../shared/types'
+import type { CredentialMode, MachineConnectionPatch, MachineStateView } from '../shared/types'
 import { apiGet, apiPost } from './api'
 import { useI18n } from './i18n'
 import { LogsView } from './LogsView'
@@ -77,9 +77,22 @@ export function App(): ReactElement {
   const onSaveMachineConfig = useCallback(
     async (
       machineId: string,
-      patch: { installNetwork: 'tunnel' | 'direct'; npmRegistry?: string; credentialMode: CredentialMode },
+      patch: {
+        installNetwork: 'tunnel' | 'direct'
+        npmRegistry?: string
+        credentialMode: CredentialMode
+        connection?: MachineConnectionPatch
+      },
     ) => {
-      await apiPost('/machines/config', { machineId, ...patch })
+      await apiPost('/machines/config', {
+        machineId,
+        installNetwork: patch.installNetwork,
+        ...(patch.npmRegistry === undefined ? {} : { npmRegistry: patch.npmRegistry }),
+        credentialMode: patch.credentialMode,
+      })
+      if (patch.connection !== undefined) {
+        await apiPost('/machines/connection', { machineId, ...patch.connection })
+      }
       await refresh()
     },
     [refresh],

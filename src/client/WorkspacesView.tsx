@@ -4,6 +4,7 @@ import type {
   CredentialMode,
   CredentialStatus,
   InstallNetwork,
+  MachineConnectionPatch,
   MachineInfo,
   MachineState,
   MachineStateView,
@@ -48,8 +49,136 @@ interface RemoteWsState {
   error?: string
 }
 
+interface MachineOptionsValue {
+  installNetwork: InstallNetwork
+  npmRegistry: string
+  credentialMode: CredentialMode
+}
+
+function MachineOptionsFields(props: {
+  idPrefix: string
+  value: MachineOptionsValue
+  onChange: (next: MachineOptionsValue) => void
+}): ReactElement {
+  const t = useI18n()
+  const { value, onChange } = props
+  const [credentialStatus, setCredentialStatus] = useState<CredentialStatus | undefined>()
+
+  useEffect(() => {
+    if (value.credentialMode === 'remote-native') {
+      setCredentialStatus(undefined)
+      return
+    }
+    let cancelled = false
+    setCredentialStatus(undefined)
+    apiGet<CredentialStatus>('/credentials/status')
+      .then((status) => {
+        if (!cancelled) setCredentialStatus(status)
+      })
+      .catch(() => {
+        if (!cancelled) setCredentialStatus(undefined)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [value.credentialMode])
+
+  const modelProviders = credentialStatus?.modelProviders ?? []
+  return (
+    <>
+      <div className="drw-panel-title">{t('config.network')}</div>
+      <div className="drw-field">
+        <label htmlFor={`${props.idPrefix}-network`}>{t('network.mode')}</label>
+        <select
+          id={`${props.idPrefix}-network`}
+          className="drw-select"
+          value={value.installNetwork}
+          onChange={(event) =>
+            onChange({ ...value, installNetwork: event.target.value === 'tunnel' ? 'tunnel' : 'direct' })
+          }
+        >
+          <option value="direct">{t('network.direct')}</option>
+          <option value="tunnel">{t('network.tunnel')}</option>
+        </select>
+      </div>
+      <div className="drw-field">
+        <label htmlFor={`${props.idPrefix}-registry`}>{t('network.registry')}</label>
+        <input
+          id={`${props.idPrefix}-registry`}
+          className="drw-input drw-mono"
+          value={value.npmRegistry}
+          onChange={(event) => onChange({ ...value, npmRegistry: event.target.value })}
+          placeholder="https://registry.npmmirror.com"
+        />
+        <span className="drw-hint">{t('network.registryHint')}</span>
+      </div>
+
+      <div className="drw-panel-title" style={{ marginTop: 14 }}>
+        {t('settings.credentials.title')}
+      </div>
+      <div className="drw-field">
+        <label htmlFor={`${props.idPrefix}-credential`}>{t('settings.credentials.source')}</label>
+        <select
+          id={`${props.idPrefix}-credential`}
+          className="drw-select"
+          value={value.credentialMode}
+          onChange={(event) => onChange({ ...value, credentialMode: event.target.value as CredentialMode })}
+        >
+          <option value="local-env">{t('settings.credentials.localEnv')}</option>
+          <option value="remote-native">{t('settings.credentials.remoteNative')}</option>
+          <option value="local-proxy">{t('settings.credentials.localProxy')}</option>
+        </select>
+        {value.credentialMode !== 'remote-native' && (
+          <>
+            <span
+              className="drw-hint"
+              style={
+                credentialStatus !== undefined && !credentialStatus.available && modelProviders.length === 0
+                  ? { color: 'var(--drw-danger)' }
+                  : undefined
+              }
+            >
+              {credentialStatus === undefined
+                ? t('settings.credentials.statusLoading')
+                : credentialStatus.available
+                  ? t('settings.credentials.available', {
+                      provider: credentialStatus.provider,
+                      source: credentialStatus.source ?? '',
+                    })
+                  : modelProviders.length > 0
+                    ? t('settings.credentials.deepseekMissingWithProviders')
+                    : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
+            </span>
+            {modelProviders.length > 0 && (
+              <span className="drw-hint">
+                {t('settings.credentials.modelProviders', { providers: modelProviders.join(', ') })}
+              </span>
+            )}
+          </>
+        )}
+        <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[value.credentialMode])}</span>
+        {value.credentialMode !== 'remote-native' && (
+          <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
+            {t('settings.credentials.accountUnsupported')}
+          </span>
+        )}
+      </div>
+    </>
+  )
+}
+
 function AddMachineForm(props: {
-  onSubmit: (input: { name?: string; host: string; port: number; user: string; identityFile?: string }) => Promise<void>
+  onSubmit: (input: {
+    name?: string
+    host: string
+    port: number
+    user: string
+    identityFile?: string
+    password?: string
+    installNetwork: InstallNetwork
+    npmRegistry?: string
+    credentialMode: CredentialMode
+  }) => Promise<void>
   onCancel?: () => void
   onToast: (message: string) => void
 }): ReactElement {
@@ -59,24 +188,37 @@ function AddMachineForm(props: {
   const [port, setPort] = useState('22')
   const [user, setUser] = useState('')
   const [identityFile, setIdentityFile] = useState('')
+  const [password, setPassword] = useState('')
+  const [options, setOptions] = useState<MachineOptionsValue>({
+    installNetwork: 'direct',
+    npmRegistry: '',
+    credentialMode: 'local-env',
+  })
   const [error, setError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const submit = async (): Promise<void> => {
     setError(undefined)
     setBusy(true)
     try {
+      const trimmedRegistry = options.npmRegistry.trim()
       await props.onSubmit({
         ...(name.trim() === '' ? {} : { name: name.trim() }),
         host: host.trim(),
         port: Number(port),
         user: user.trim(),
         ...(identityFile.trim() === '' ? {} : { identityFile: identityFile.trim() }),
+        ...(password === '' ? {} : { password }),
+        installNetwork: options.installNetwork,
+        ...(trimmedRegistry === '' ? {} : { npmRegistry: trimmedRegistry }),
+        credentialMode: options.credentialMode,
       })
       setName('')
       setHost('')
       setPort('22')
       setUser('')
       setIdentityFile('')
+      setPassword('')
+      setOptions({ installNetwork: 'direct', npmRegistry: '', credentialMode: 'local-env' })
       props.onToast(t('addMachine.added'))
       props.onCancel?.()
     } catch (reason) {
@@ -109,7 +251,19 @@ function AddMachineForm(props: {
           <label>{t('addMachine.identityFile')}</label>
           <input className="drw-input drw-mono" value={identityFile} onChange={(event) => setIdentityFile(event.target.value)} placeholder="~/.ssh/id_ed25519" />
         </div>
+        <div className="drw-field" style={{ gridColumn: '1 / -1' }}>
+          <label>{t('addMachine.password')}</label>
+          <input
+            type="password"
+            autoComplete="new-password"
+            className="drw-input"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder={t('addMachine.passwordPlaceholder')}
+          />
+        </div>
       </div>
+      <MachineOptionsFields idPrefix="drw-add" value={options} onChange={setOptions} />
       {error !== undefined && <div className="drw-errorbox" style={{ marginTop: 6 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
         <button className="drw-btn drw-btn-primary" onClick={() => { void submit() }} disabled={busy || host.trim() === '' || user.trim() === ''}>
@@ -133,45 +287,57 @@ function ConfigDialog(props: {
   onClose: () => void
   onSave: (
     machineId: string,
-    patch: { installNetwork: InstallNetwork; npmRegistry?: string; credentialMode: CredentialMode },
+    patch: {
+      installNetwork: InstallNetwork
+      npmRegistry?: string
+      credentialMode: CredentialMode
+      connection?: MachineConnectionPatch
+    },
   ) => Promise<void>
 }): ReactElement {
   const t = useI18n()
-  const [installNetwork, setInstallNetwork] = useState<InstallNetwork>(props.machine.installNetwork === 'tunnel' ? 'tunnel' : 'direct')
-  const [npmRegistry, setNpmRegistry] = useState(props.machine.npmRegistry ?? '')
-  const [credentialMode, setCredentialMode] = useState<CredentialMode>(props.machine.credentialMode)
-  const [credentialStatus, setCredentialStatus] = useState<CredentialStatus | undefined>()
+  const [name, setName] = useState(props.machine.name)
+  const [host, setHost] = useState(props.machine.host)
+  const [port, setPort] = useState(String(props.machine.port))
+  const [user, setUser] = useState(props.machine.user)
+  const [identityFile, setIdentityFile] = useState(props.machine.identityFile ?? '')
+  const [password, setPassword] = useState('')
+  const [clearPassword, setClearPassword] = useState(false)
+  const [options, setOptions] = useState<MachineOptionsValue>({
+    installNetwork: props.machine.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
+    npmRegistry: props.machine.npmRegistry ?? '',
+    credentialMode: props.machine.credentialMode,
+  })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | undefined>()
-
-  useEffect(() => {
-    if (credentialMode === 'remote-native') {
-      setCredentialStatus(undefined)
-      return
-    }
-    let cancelled = false
-    setCredentialStatus(undefined)
-    apiGet<CredentialStatus>('/credentials/status')
-      .then((value) => {
-        if (!cancelled) setCredentialStatus(value)
-      })
-      .catch(() => {
-        if (!cancelled) setCredentialStatus(undefined)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [credentialMode])
+  const sshEditable = props.machine.source !== 'wsl'
 
   const save = async (): Promise<void> => {
     setSaving(true)
     setError(undefined)
     try {
-      const trimmed = npmRegistry.trim()
+      let connection: MachineConnectionPatch | undefined
+      if (sshEditable) {
+        const next: MachineConnectionPatch = {}
+        if (name.trim() !== props.machine.name) next.name = name.trim()
+        if (host.trim() !== props.machine.host) next.host = host.trim()
+        const portValue = Number(port)
+        if (!Number.isInteger(portValue) || portValue <= 0 || portValue > 65535) {
+          throw new Error(t('config.invalidPort'))
+        }
+        if (portValue !== props.machine.port) next.port = portValue
+        if (user.trim() !== props.machine.user) next.user = user.trim()
+        if (identityFile.trim() !== (props.machine.identityFile ?? '')) next.identityFile = identityFile.trim()
+        if (clearPassword) next.password = ''
+        else if (password !== '') next.password = password
+        if (Object.keys(next).length > 0) connection = next
+      }
+      const trimmedRegistry = options.npmRegistry.trim()
       await props.onSave(props.machine.id, {
-        installNetwork,
-        ...(trimmed === '' ? { npmRegistry: '' } : { npmRegistry: trimmed }),
-        credentialMode,
+        installNetwork: options.installNetwork,
+        ...(trimmedRegistry === '' ? { npmRegistry: '' } : { npmRegistry: trimmedRegistry }),
+        credentialMode: options.credentialMode,
+        ...(connection === undefined ? {} : { connection }),
       })
       props.onClose()
     } catch (reason) {
@@ -198,86 +364,109 @@ function ConfigDialog(props: {
           </button>
         </div>
         <div className="drw-modal-body">
-          <div className="drw-panel-title">{t('config.network')}</div>
-          <div className="drw-field">
-            <label htmlFor="drw-machine-network">{t('network.mode')}</label>
-            <select
-              id="drw-machine-network"
-              className="drw-select"
-              value={installNetwork}
-              onChange={(event) => setInstallNetwork(event.target.value === 'direct' ? 'direct' : 'tunnel')}
-            >
-              <option value="direct">{t('network.direct')}</option>
-              <option value="tunnel">{t('network.tunnel')}</option>
-            </select>
-          </div>
-          <div className="drw-field">
-            <label htmlFor="drw-machine-registry">{t('network.registry')}</label>
-            <input
-              id="drw-machine-registry"
-              className="drw-input drw-mono"
-              value={npmRegistry}
-              onChange={(event) => setNpmRegistry(event.target.value)}
-              placeholder="https://registry.npmmirror.com"
-            />
-            <span className="drw-hint">{t('network.registryHint')}</span>
-          </div>
-
-          <div className="drw-panel-title" style={{ marginTop: 14 }}>
-            {t('settings.credentials.title')}
-          </div>
-          <div className="drw-field">
-            <label htmlFor="drw-machine-credential">{t('settings.credentials.source')}</label>
-            <select
-              id="drw-machine-credential"
-              className="drw-select"
-              value={credentialMode}
-              onChange={(event) => setCredentialMode(event.target.value as CredentialMode)}
-            >
-              <option value="local-env">{t('settings.credentials.localEnv')}</option>
-              <option value="remote-native">{t('settings.credentials.remoteNative')}</option>
-              <option value="local-proxy">{t('settings.credentials.localProxy')}</option>
-            </select>
-            {credentialMode !== 'remote-native' && (
-              <>
-                <span
-                  className="drw-hint"
-                  style={
-                    credentialStatus !== undefined &&
-                    !credentialStatus.available &&
-                    (credentialStatus.modelProviders?.length ?? 0) === 0
-                      ? { color: 'var(--drw-danger)' }
-                      : undefined
+          {sshEditable && (
+            <>
+              <div className="drw-panel-title">{t('config.sshTitle')}</div>
+              {props.machine.source === 'ssh-config' && (
+                <div className="drw-hint" style={{ marginBottom: 8 }}>
+                  {t('config.sshConfigHint')}
+                </div>
+              )}
+              <div className="drw-grid">
+                <div className="drw-field">
+                  <label htmlFor="drw-config-name">{t('addMachine.name')}</label>
+                  <input
+                    id="drw-config-name"
+                    className="drw-input"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder={t('addMachine.namePlaceholder')}
+                  />
+                </div>
+                <div className="drw-field">
+                  <label htmlFor="drw-config-host">{t('addMachine.host')}</label>
+                  <input
+                    id="drw-config-host"
+                    className="drw-input"
+                    value={host}
+                    onChange={(event) => setHost(event.target.value)}
+                    placeholder={t('addMachine.hostPlaceholder')}
+                  />
+                </div>
+                <div className="drw-field">
+                  <label htmlFor="drw-config-port">{t('addMachine.port')}</label>
+                  <input
+                    id="drw-config-port"
+                    className="drw-input"
+                    value={port}
+                    onChange={(event) => setPort(event.target.value)}
+                    placeholder="22"
+                  />
+                </div>
+                <div className="drw-field">
+                  <label htmlFor="drw-config-user">{t('addMachine.user')}</label>
+                  <input
+                    id="drw-config-user"
+                    className="drw-input"
+                    value={user}
+                    onChange={(event) => setUser(event.target.value)}
+                    placeholder="dev"
+                  />
+                </div>
+                <div className="drw-field" style={{ gridColumn: '1 / -1' }}>
+                  <label htmlFor="drw-config-identity">{t('addMachine.identityFile')}</label>
+                  <input
+                    id="drw-config-identity"
+                    className="drw-input drw-mono"
+                    value={identityFile}
+                    onChange={(event) => setIdentityFile(event.target.value)}
+                    placeholder="~/.ssh/id_ed25519"
+                  />
+                </div>
+              </div>
+              <div className="drw-field">
+                <label htmlFor="drw-config-password">{t('config.password')}</label>
+                <input
+                  id="drw-config-password"
+                  type="password"
+                  autoComplete="new-password"
+                  className="drw-input"
+                  value={password}
+                  disabled={clearPassword}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder={
+                    props.machine.hasPassword
+                      ? t('config.passwordSetPlaceholder')
+                      : t('config.passwordPlaceholder')
                   }
-                >
-                  {credentialStatus === undefined
-                    ? t('settings.credentials.statusLoading')
-                    : credentialStatus.available
-                      ? t('settings.credentials.available', {
-                          provider: credentialStatus.provider,
-                          source: credentialStatus.source ?? '',
-                        })
-                      : (credentialStatus.modelProviders?.length ?? 0) > 0
-                        ? t('settings.credentials.deepseekMissingWithProviders')
-                        : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
+                />
+                <span className="drw-hint">
+                  {props.machine.hasPassword
+                    ? clearPassword
+                      ? t('config.passwordClearPending')
+                      : t('config.passwordSavedHint')
+                    : t('config.passwordUnsetHint')}
                 </span>
-                {(credentialStatus?.modelProviders?.length ?? 0) > 0 && (
-                  <span className="drw-hint">
-                    {t('settings.credentials.modelProviders', {
-                      providers: (credentialStatus?.modelProviders ?? []).join(', '),
-                    })}
-                  </span>
+                {props.machine.hasPassword && (
+                  <label className="drw-check">
+                    <input
+                      type="checkbox"
+                      checked={clearPassword}
+                      onChange={(event) => {
+                        setClearPassword(event.target.checked)
+                        if (event.target.checked) setPassword('')
+                      }}
+                    />
+                    {t('config.passwordClear')}
+                  </label>
                 )}
-              </>
-            )}
-            <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[credentialMode])}</span>
-            {credentialMode !== 'remote-native' && (
-              <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
-                {t('settings.credentials.accountUnsupported')}
-              </span>
-            )}
-          </div>
-
+              </div>
+              <div className="drw-hint" style={{ marginBottom: 12 }}>
+                {t('config.connectionHint')}
+              </div>
+            </>
+          )}
+          <MachineOptionsFields idPrefix="drw-config" value={options} onChange={setOptions} />
           {error !== undefined && <div className="drw-errorbox">{error}</div>}
           <div className="drw-hint">{t('config.applyHint')}</div>
         </div>
@@ -303,12 +492,27 @@ export function WorkspacesView(props: {
   onDisconnect: (machineId: string) => void
   onStopRuntime: (machineId: string) => void
   onOpen: (machine: MachineInfo) => void
-  onAddMachine: (input: { name?: string; host: string; port: number; user: string; identityFile?: string }) => Promise<void>
+  onAddMachine: (input: {
+    name?: string
+    host: string
+    port: number
+    user: string
+    identityFile?: string
+    password?: string
+    installNetwork: InstallNetwork
+    npmRegistry?: string
+    credentialMode: CredentialMode
+  }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
   onSetMachineHidden: (machineId: string, hidden: boolean) => Promise<void>
   onSaveMachineConfig: (
     machineId: string,
-    patch: { installNetwork: InstallNetwork; npmRegistry?: string; credentialMode: CredentialMode },
+    patch: {
+      installNetwork: InstallNetwork
+      npmRegistry?: string
+      credentialMode: CredentialMode
+      connection?: MachineConnectionPatch
+    },
   ) => Promise<void>
   overlayMachineIds: string[]
   externalUrls: Record<string, string>

@@ -9,6 +9,8 @@ import type {
   CredentialStatus,
   InstallNetwork,
   LocalBundleInfo,
+  MachineAddInput,
+  MachineConnectionPatch,
   MachineInfo,
   MachineState,
   MachineStateView,
@@ -65,7 +67,7 @@ import {
 } from './runtime/manager.js'
 import { readSshConfigHosts } from './ssh/ssh-config.js'
 import { SshTransport } from './ssh/transport.js'
-import { createLocalStore, normalizeSettings, type LocalStore } from './store.js'
+import { createLocalStore, normalizeSettings, type HostOverride, type LocalStore } from './store.js'
 import { collectDataPlan, packageDataRoots, syncDataToRemote } from './sync/data.js'
 import { readLocalPatchEntries, syncConfigToRemote } from './sync/config.js'
 import type { RemoteTransport } from './transport.js'
@@ -165,6 +167,12 @@ export class RemoteWorkspaceService {
     const ports = this.store.ports.load()
     const configs = this.store.machineConfig.load()
     const hiddenHosts = new Set(this.store.hiddenHosts.load())
+    const hostOverrides = this.store.hostOverrides.load()
+    const machineSecrets = this.store.machineSecrets.load()
+    const hasPassword = (id: string): boolean => {
+      const password = machineSecrets[id]?.password
+      return typeof password === 'string' && password !== ''
+    }
     const configOf = (id: string): MachineConfig => {
       const record = configs[id]
       const credentialMode: CredentialMode =
@@ -197,17 +205,20 @@ export class RemoteWorkspaceService {
     }
     for (const host of readSshConfigHosts()) {
       const id = `ssh:${host.alias}`
+      const override = hostOverrides[id]
+      const identityFile = override?.identityFile ?? host.identityFile
       result.push({
         id,
-        name: host.alias,
-        host: host.host,
-        port: host.port,
-        user: host.user,
-        ...(host.identityFile === undefined ? {} : { identityFile: host.identityFile }),
+        name: override?.name ?? host.alias,
+        host: override?.host ?? host.host,
+        port: override?.port ?? host.port,
+        user: override?.user ?? host.user,
+        ...(identityFile === undefined ? {} : { identityFile }),
         source: 'ssh-config',
         ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
         ...configOf(id),
         ...(hiddenHosts.has(id) ? { hidden: true } : {}),
+        ...(hasPassword(id) ? { hasPassword: true } : {}),
       })
     }
     for (const machine of this.store.machines.load()) {
@@ -222,6 +233,7 @@ export class RemoteWorkspaceService {
         ...(machine.localPort === undefined ? {} : { localPort: machine.localPort }),
         ...configOf(machine.id),
         ...(hiddenHosts.has(machine.id) ? { hidden: true } : {}),
+        ...(hasPassword(machine.id) ? { hasPassword: true } : {}),
       })
     }
     return result
@@ -234,7 +246,17 @@ export class RemoteWorkspaceService {
   }
 
   addManualMachine(
-    input: { name?: string; host?: string; port?: number; user?: string; identityFile?: string },
+    input: {
+      name?: string
+      host?: string
+      port?: number
+      user?: string
+      identityFile?: string
+      password?: string
+      installNetwork?: InstallNetwork
+      npmRegistry?: string
+      credentialMode?: CredentialMode
+    },
     t: Translator,
   ): MachineInfo {
     const host = (input.host ?? '').trim()
@@ -245,6 +267,19 @@ export class RemoteWorkspaceService {
     if (user === '' || /\s/.test(user)) throw new ServiceError('INVALID_MACHINE', t('error.invalidUser'))
     const name = (input.name ?? '').trim() || `${user}@${host}`
     const identityFile = (input.identityFile ?? '').trim()
+    const hasConfigInput =
+      input.installNetwork !== undefined || input.npmRegistry !== undefined || input.credentialMode !== undefined
+    const nextConfig = hasConfigInput
+      ? this.resolveMachineConfigPatch(
+          { installNetwork: 'direct', npmRegistry: '', credentialMode: DEFAULT_CREDENTIAL_MODE },
+          {
+            ...(input.installNetwork === undefined ? {} : { installNetwork: input.installNetwork }),
+            ...(input.npmRegistry === undefined ? {} : { npmRegistry: input.npmRegistry }),
+            ...(input.credentialMode === undefined ? {} : { credentialMode: input.credentialMode }),
+          },
+          t,
+        )
+      : undefined
     const machine: ManualMachine = {
       id: randomId('m'),
       name,
@@ -257,6 +292,16 @@ export class RemoteWorkspaceService {
     const machines = this.store.machines.load()
     machines.push(machine)
     this.store.machines.save(machines)
+    this.saveMachinePassword(machine.id, input.password)
+    if (nextConfig !== undefined) {
+      const configs = this.store.machineConfig.load()
+      configs[machine.id] = {
+        installNetwork: nextConfig.installNetwork,
+        ...(nextConfig.npmRegistry === '' ? {} : { npmRegistry: nextConfig.npmRegistry }),
+        credentialMode: nextConfig.credentialMode,
+      }
+      this.store.machineConfig.save(configs)
+    }
     return this.resolveMachine(machine.id, t)
   }
 
@@ -269,6 +314,7 @@ export class RemoteWorkspaceService {
     if (hiddenHosts.includes(machineId)) {
       this.store.hiddenHosts.save(hiddenHosts.filter((id) => id !== machineId))
     }
+    this.deleteMachineSecret(machineId)
   }
 
   /** Hide or show a host in the host list; the host itself stays registered and usable. */
@@ -281,6 +327,103 @@ export class RemoteWorkspaceService {
       this.store.hiddenHosts.save(current.filter((id) => id !== machineId))
     }
     return this.resolveMachine(machineId, t)
+  }
+
+  /** Edit SSH connection fields (and optionally the password) of a manual or ~/.ssh/config host. */
+  updateMachineConnection(machineId: string, input: MachineConnectionPatch, t: Translator): MachineInfo {
+    const machine = this.resolveMachine(machineId, t)
+    if (machine.source === 'wsl') throw new ServiceError('NOT_EDITABLE', t('error.notEditable'))
+    let name: string | undefined
+    if (input.name !== undefined) {
+      name = input.name.trim()
+      if (name === '') throw new ServiceError('INVALID_MACHINE', t('error.invalidName'))
+    }
+    let host: string | undefined
+    if (input.host !== undefined) {
+      host = input.host.trim()
+      if (host === '' || /\s/.test(host)) throw new ServiceError('INVALID_MACHINE', t('error.invalidHost'))
+    }
+    let port: number | undefined
+    if (input.port !== undefined) {
+      const value = Number(input.port)
+      if (!Number.isInteger(value) || value <= 0 || value > 65535) {
+        throw new ServiceError('INVALID_MACHINE', t('error.invalidPort'))
+      }
+      port = value
+    }
+    let user: string | undefined
+    if (input.user !== undefined) {
+      user = input.user.trim()
+      if (user === '' || /\s/.test(user)) throw new ServiceError('INVALID_MACHINE', t('error.invalidUser'))
+    }
+    let identityFile: string | undefined
+    if (input.identityFile !== undefined) identityFile = input.identityFile.trim()
+    const password = input.password
+    const nextIdentityFile =
+      identityFile === undefined ? machine.identityFile : identityFile === '' ? undefined : identityFile
+    const connectionChanged =
+      (host !== undefined && host !== machine.host) ||
+      (port !== undefined && port !== machine.port) ||
+      (user !== undefined && user !== machine.user) ||
+      nextIdentityFile !== machine.identityFile ||
+      (password !== undefined && password !== '') ||
+      (password === '' && machine.hasPassword === true)
+    if (machine.source === 'manual') {
+      const machines = this.store.machines.load()
+      const index = machines.findIndex((item) => item.id === machineId)
+      if (index === -1) throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: machineId }))
+      const current = machines[index]!
+      const next: ManualMachine = {
+        ...current,
+        ...(name === undefined ? {} : { name }),
+        ...(host === undefined ? {} : { host }),
+        ...(port === undefined ? {} : { port }),
+        ...(user === undefined ? {} : { user }),
+      }
+      if (identityFile !== undefined) {
+        if (identityFile === '') delete next.identityFile
+        else next.identityFile = identityFile
+      }
+      machines[index] = next
+      this.store.machines.save(machines)
+    } else {
+      const overrides = this.store.hostOverrides.load()
+      const next: HostOverride = { ...overrides[machineId] }
+      if (name !== undefined) next.name = name
+      if (host !== undefined) next.host = host
+      if (port !== undefined) next.port = port
+      if (user !== undefined) next.user = user
+      if (identityFile !== undefined) {
+        if (identityFile === '') delete next.identityFile
+        else next.identityFile = identityFile
+      }
+      if (Object.keys(next).length === 0) delete overrides[machineId]
+      else overrides[machineId] = next
+      this.store.hostOverrides.save(overrides)
+    }
+    this.saveMachinePassword(machineId, password)
+    if (connectionChanged) this.disconnect(machineId)
+    return this.resolveMachine(machineId, t)
+  }
+
+  private saveMachinePassword(machineId: string, password: string | undefined): void {
+    if (password === undefined) return
+    const secrets = this.store.machineSecrets.load()
+    if (password === '') {
+      if (secrets[machineId] === undefined) return
+      delete secrets[machineId]
+      this.store.machineSecrets.save(secrets)
+      return
+    }
+    secrets[machineId] = { password }
+    this.store.machineSecrets.save(secrets)
+  }
+
+  private deleteMachineSecret(machineId: string): void {
+    const secrets = this.store.machineSecrets.load()
+    if (secrets[machineId] === undefined) return
+    delete secrets[machineId]
+    this.store.machineSecrets.save(secrets)
   }
 
   getMachineStatus(machineId: string): MachineStatus {
@@ -456,14 +599,11 @@ export class RemoteWorkspaceService {
     }
   }
 
-  /** Per-machine npm network, registry mirror and model credential source configuration. */
-  setMachineConfig(
-    machineId: string,
+  private resolveMachineConfigPatch(
+    current: { installNetwork: InstallNetwork; npmRegistry: string; credentialMode: CredentialMode },
     input: { installNetwork?: unknown; npmRegistry?: unknown; credentialMode?: unknown },
     t: Translator,
-  ): MachineInfo {
-    this.resolveMachine(machineId, t)
-    const current = this.machineConfigFor(machineId)
+  ): { installNetwork: InstallNetwork; npmRegistry: string; credentialMode: CredentialMode } {
     let installNetwork: InstallNetwork = current.installNetwork
     if (input.installNetwork !== undefined) {
       if (input.installNetwork !== 'tunnel' && input.installNetwork !== 'direct') {
@@ -500,11 +640,22 @@ export class RemoteWorkspaceService {
       }
       credentialMode = input.credentialMode
     }
+    return { installNetwork, npmRegistry, credentialMode }
+  }
+
+  /** Per-machine npm network, registry mirror and model credential source configuration. */
+  setMachineConfig(
+    machineId: string,
+    input: { installNetwork?: unknown; npmRegistry?: unknown; credentialMode?: unknown },
+    t: Translator,
+  ): MachineInfo {
+    this.resolveMachine(machineId, t)
+    const next = this.resolveMachineConfigPatch(this.machineConfigFor(machineId), input, t)
     const configs = this.store.machineConfig.load()
     configs[machineId] = {
-      installNetwork,
-      ...(npmRegistry === '' ? {} : { npmRegistry }),
-      credentialMode,
+      installNetwork: next.installNetwork,
+      ...(next.npmRegistry === '' ? {} : { npmRegistry: next.npmRegistry }),
+      credentialMode: next.credentialMode,
     }
     this.store.machineConfig.save(configs)
     return this.resolveMachine(machineId, t)
@@ -611,12 +762,14 @@ export class RemoteWorkspaceService {
       return WslTransport.connect(machine.distro ?? machine.name, t)
     }
     const knownHosts = this.store.knownHosts.load()
+    const password = this.store.machineSecrets.load()[machine.id]?.password
     return SshTransport.connect(
       {
         host: machine.host,
         port: machine.port,
         user: machine.user,
         ...(machine.identityFile === undefined ? {} : { identityFile: machine.identityFile }),
+        ...(password === undefined || password === '' ? {} : { password }),
       },
       {
         knownHosts,

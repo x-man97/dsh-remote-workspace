@@ -27,6 +27,7 @@ export interface SshTarget {
   port: number
   user: string
   identityFile?: string
+  password?: string
 }
 
 const DEFAULT_IDENTITY_FILES = ['id_ed25519', 'id_ecdsa', 'id_rsa']
@@ -201,6 +202,16 @@ export class SshTransport implements RemoteTransport {
       }
       if (key !== undefined) config.privateKey = key
       else if (agent !== undefined && agent !== '') config.agent = agent
+      if (target.password !== undefined && target.password !== '') {
+        config.password = target.password
+        config.tryKeyboard = true
+        conn.on(
+          'keyboard-interactive',
+          (_name: string, _instructions: string, _lang: string, prompts: unknown[], finish: (answers: string[]) => void) => {
+            finish(prompts.map(() => target.password ?? ''))
+          },
+        )
+      }
       conn.once('ready', () => {
         if (settled) return
         settled = true

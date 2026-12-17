@@ -53,6 +53,27 @@ export interface MachineInfo {
   credentialMode: CredentialMode
   /** Hidden from the host list; the host remains usable and can be shown again. */
   hidden?: boolean
+  /** An SSH password is saved locally (the password itself is never returned to clients). */
+  hasPassword?: boolean
+}
+
+export interface MachineConnectionPatch {
+  name?: string
+  host?: string
+  port?: number
+  user?: string
+  identityFile?: string
+  /** New SSH password; empty string clears the saved password, omitted keeps it. */
+  password?: string
+}
+
+export interface MachineAddInput extends MachineConnectionPatch {
+  host: string
+  port: number
+  user: string
+  installNetwork?: InstallNetwork
+  npmRegistry?: string
+  credentialMode?: CredentialMode
 }
 
 export interface RemoteWorkspaceInfo {

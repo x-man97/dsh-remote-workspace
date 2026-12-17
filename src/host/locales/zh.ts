@@ -14,6 +14,8 @@ export const zh = {
   'error.invalidHost': '主机地址不能为空且不能包含空白字符',
   'error.invalidPort': '端口必须在 1-65535 之间',
   'error.invalidUser': '用户名不能为空',
+  'error.invalidName': '显示名称不能为空',
+  'error.notEditable': 'WSL 主机不支持修改 SSH 连接参数',
   'error.notRemovable': '来自 ~/.ssh/config 的主机不可在此删除',
   'error.invalidNetwork': 'npm 网络配置方式只能是 tunnel 或 direct',
   'error.registryNotString': 'npm 镜像源必须是字符串',

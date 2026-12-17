@@ -753,7 +753,7 @@ Plan {
 | 面 | 措施 |
 |---|---|
 | 本地管理 API | 只注册在 `connection.fetch` 的 `/api/dsh-remote-workspace/*`（同源 Host/Origin 栅栏 + 本地 DSH Cookie 认证）；不注册裸 `webServer` 路由；写操作要求同源已鉴权请求 |
-| SSH | 使用 `ssh2`，主机密钥首次连接 TOFU 固定到本地插件数据 `known-hosts.json`，不匹配即中止；优先 ssh-agent / 私钥，密码只存进程内存；连接不可用时显式报错，不自动跳过校验 |
+| SSH | 使用 `ssh2`，主机密钥首次连接 TOFU 固定到本地插件数据 `known-hosts.json`，不匹配即中止；优先 ssh-agent / 私钥，可选密码登录（密码仅存本地插件数据 `machine-secrets.json`，权限 `0600`，只写不回显）；连接不可用时显式报错，不自动跳过校验 |
 | 远端暴露面 | 远端 DSH 只绑 `127.0.0.1`；隧道本地只绑 `127.0.0.1`；`--trusted-host` 只填本机隧道精确 authority；不使用 `0.0.0.0` |
 | 令牌 | 远端 launch token 只存在远端 `run/remote.json`（`0600`）与本地宿主内存/本地 `run` 缓存（`0600`）；不进日志、不进 Plan、不出现在列表接口 |
 | 密钥同步 | secrets 文件与敏感配置字段默认剔除且不可被批量夹带；清单无法解除内置拒绝；`local-env` / `local-proxy` 需用户在设置页显式选择并提示；配置同步只写托管 home，不触碰远端原生 `~/.dsh` |
@@ -781,7 +781,7 @@ Plan {
 | `logs/` | 本地日志（已脱敏） |
 
 - 插件设置（默认同步/冲突策略、批量默认模式、运行时与数据选项，见 6.5）保存在本地 profile `cordis.patch.yml` 中 `dsh-remote-workspace` 条目的 `config`（Cordis `Config` schema），不放在数据目录；主机级配置（npm 网络配置、npm 镜像源、模型凭据来源）保存在数据目录 `machine-config.json`。
-- 敏感信息不落盘：SSH 密码只在内存；远端 token 按需缓存在受保护文件（`0600`）或每次重连从远端 `run` 文件读取；`local-proxy` 占位 token 与反向端口在远端 `run/`（`0600`）。
+- 敏感信息不落盘（除用户显式保存的 SSH 密码外）：SSH 密码保存在本地插件数据 `machine-secrets.json`（`0600`），只写不回显，API 只返回 `hasPassword`；`~/.ssh/config` 主机的连接字段编辑保存为本地 `host-overrides.json` 覆盖，不改写 ssh 配置文件；远端 token 按需缓存在受保护文件（`0600`）或每次重连从远端 `run` 文件读取；`local-proxy` 占位 token 与反向端口在远端 `run/`（`0600`）。
 
 ### 10.2 本地 HTTP API（`/api/dsh-remote-workspace/*`，同源已鉴权）
 

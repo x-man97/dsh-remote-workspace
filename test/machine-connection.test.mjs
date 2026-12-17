@@ -1,0 +1,195 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createTranslator } from '../lib/host/i18n.js'
+import { RemoteWorkspaceService } from '../lib/host/service.js'
+import { createLocalStore } from '../lib/host/store.js'
+
+function serviceFor(root) {
+  const ctx = {
+    get: (name) =>
+      name === 'profileContext'
+        ? { dir: join(root, 'profile'), home: join(root, 'home'), installAnchor: '' }
+        : undefined,
+  }
+  return new RemoteWorkspaceService(ctx)
+}
+
+test('addManualMachine accepts password, npm network config and credential mode in one call', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-conn-add-'))
+  const t = createTranslator('en')
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    const service = serviceFor(root)
+    const created = service.addManualMachine(
+      {
+        name: 'Gateway',
+        host: '10.0.0.5',
+        port: 2222,
+        user: 'alice',
+        identityFile: '~/.ssh/id_custom',
+        password: 'p@ss word',
+        installNetwork: 'tunnel',
+        npmRegistry: 'https://registry.example.com/',
+        credentialMode: 'local-proxy',
+      },
+      t,
+    )
+    assert.equal(created.name, 'Gateway')
+    assert.equal(created.host, '10.0.0.5')
+    assert.equal(created.port, 2222)
+    assert.equal(created.user, 'alice')
+    assert.equal(created.identityFile, '~/.ssh/id_custom')
+    assert.equal(created.installNetwork, 'tunnel')
+    assert.equal(created.npmRegistry, 'https://registry.example.com/')
+    assert.equal(created.credentialMode, 'local-proxy')
+    assert.equal(created.hasPassword, true)
+    assert.equal(Object.hasOwn(created, 'password'), false)
+
+    const dataDir = join(root, 'profile', 'data', 'dsh-remote-workspace')
+    const machinesRaw = await readFile(join(dataDir, 'machines.json'), 'utf8')
+    assert.equal(machinesRaw.includes('p@ss word'), false, 'password must not be stored in machines.json')
+    const secretsPath = join(dataDir, 'machine-secrets.json')
+    const secrets = JSON.parse(await readFile(secretsPath, 'utf8'))
+    assert.equal(secrets[created.id].password, 'p@ss word')
+    const secretsMode = (await stat(secretsPath)).mode & 0o777
+    assert.equal(secretsMode, 0o600)
+
+    const state = await service.getStateView('en')
+    assert.equal(JSON.stringify(state).includes('p@ss word'), false, 'state view must not leak the password')
+    assert.equal(state.machines.find((item) => item.id === created.id)?.hasPassword, true)
+
+    // Invalid config input is rejected before a machine is created.
+    const before = service.listMachines().length
+    assert.throws(
+      () =>
+        service.addManualMachine(
+          { host: '10.0.0.6', port: 22, user: 'bob', npmRegistry: 'not a url' },
+          t,
+        ),
+      /registry/i,
+    )
+    assert.equal(service.listMachines().length, before)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('updateMachineConnection edits manual host fields and write-only password', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-conn-edit-'))
+  const t = createTranslator('en')
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    const service = serviceFor(root)
+    const created = service.addManualMachine(
+      { name: 'Box', host: '10.0.0.1', port: 22, user: 'alice', identityFile: '~/.ssh/id_a', password: 'old-pw' },
+      t,
+    )
+    const updated = service.updateMachineConnection(
+      created.id,
+      { name: 'Box Renamed', host: '10.0.0.2', port: 2200, user: 'bob', identityFile: '' },
+      t,
+    )
+    assert.equal(updated.name, 'Box Renamed')
+    assert.equal(updated.host, '10.0.0.2')
+    assert.equal(updated.port, 2200)
+    assert.equal(updated.user, 'bob')
+    assert.equal(updated.identityFile, undefined)
+    assert.equal(updated.hasPassword, true, 'omitted password keeps the saved password')
+
+    // New password replaces the old one; empty string clears it.
+    service.updateMachineConnection(created.id, { password: 'n3w p@ss' }, t)
+    const secretsPath = join(root, 'profile', 'data', 'dsh-remote-workspace', 'machine-secrets.json')
+    assert.equal(JSON.parse(await readFile(secretsPath, 'utf8'))[created.id].password, 'n3w p@ss')
+    const cleared = service.updateMachineConnection(created.id, { password: '' }, t)
+    assert.equal(cleared.hasPassword, undefined)
+    assert.equal(await readFile(secretsPath, 'utf8').then((raw) => JSON.parse(raw)[created.id]), undefined)
+
+    assert.throws(() => service.updateMachineConnection(created.id, { port: 70000 }, t), /Port/)
+    assert.throws(() => service.updateMachineConnection(created.id, { host: 'bad host' }, t), /Host/)
+    assert.throws(() => service.updateMachineConnection(created.id, { user: ' ' }, t), /Username/)
+    assert.throws(() => service.updateMachineConnection(created.id, { name: '  ' }, t), /name/)
+
+    // Password secret is cleaned up when the manual machine is removed.
+    service.updateMachineConnection(created.id, { password: 'to-delete' }, t)
+    service.removeManualMachine(created.id, t)
+    assert.deepEqual(await readFile(secretsPath, 'utf8').then((raw) => JSON.parse(raw)), {})
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test(
+  'updateMachineConnection stores local overrides for ~/.ssh/config hosts',
+  { skip: process.platform === 'win32' ? 'os.homedir() ignores HOME on Windows' : false },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'drw-conn-sshcfg-'))
+    const t = createTranslator('en')
+    const previousHome = process.env.HOME
+    try {
+      const fakeHome = join(root, 'fakehome')
+      await mkdir(join(fakeHome, '.ssh'), { recursive: true })
+      await writeFile(
+        join(fakeHome, '.ssh', 'config'),
+        'Host devbox\n  HostName 10.1.0.5\n  User alice\n  Port 22\n',
+      )
+      await mkdir(join(root, 'profile'), { recursive: true })
+      await mkdir(join(root, 'home'), { recursive: true })
+      process.env.HOME = fakeHome
+      const service = serviceFor(root)
+      const base = service.listMachines().find((item) => item.id === 'ssh:devbox')
+      assert.ok(base !== undefined, 'ssh config host should be discovered')
+      assert.equal(base.host, '10.1.0.5')
+      assert.equal(base.user, 'alice')
+      assert.equal(base.port, 22)
+      assert.equal(base.hasPassword, undefined)
+
+      const updated = service.updateMachineConnection(
+        'ssh:devbox',
+        { name: 'Dev Box', host: '10.1.0.9', port: 2201, user: 'bob', password: 'ssh-pw' },
+        t,
+      )
+      assert.equal(updated.name, 'Dev Box')
+      assert.equal(updated.host, '10.1.0.9')
+      assert.equal(updated.port, 2201)
+      assert.equal(updated.user, 'bob')
+      assert.equal(updated.source, 'ssh-config')
+      assert.equal(updated.hasPassword, true)
+
+      const dataDir = join(root, 'profile', 'data', 'dsh-remote-workspace')
+      const overrides = JSON.parse(await readFile(join(dataDir, 'host-overrides.json'), 'utf8'))
+      assert.deepEqual(overrides['ssh:devbox'], {
+        name: 'Dev Box',
+        host: '10.1.0.9',
+        port: 2201,
+        user: 'bob',
+      })
+      const store = createLocalStore(dataDir)
+      assert.deepEqual(store.machines.load(), [], 'ssh-config overrides must not create manual machines')
+      assert.deepEqual(store.hiddenHosts.load(), [])
+
+      // Overrides persist across service instances; ssh config file is untouched.
+      const reloaded = serviceFor(root)
+      const persisted = reloaded.listMachines().find((item) => item.id === 'ssh:devbox')
+      assert.equal(persisted?.host, '10.1.0.9')
+      assert.equal(persisted?.user, 'bob')
+      assert.equal(persisted?.hasPassword, true)
+      const sshConfigText = await readFile(join(fakeHome, '.ssh', 'config'), 'utf8')
+      assert.match(sshConfigText, /HostName 10\.1\.0\.5/)
+
+      // Clearing the password works for ssh-config hosts too.
+      const cleared = reloaded.updateMachineConnection('ssh:devbox', { password: '' }, t)
+      assert.equal(cleared.hasPassword, undefined)
+      assert.deepEqual(createLocalStore(dataDir).machineSecrets.load(), {})
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME
+      else process.env.HOME = previousHome
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
