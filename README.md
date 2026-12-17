@@ -2,42 +2,89 @@
 
 **English** · [简体中文](#简体中文)
 
-Remote workspaces for DeepSeek Harness (v0.1): the remote machine runs the runtime while the local side handles rendering. The local page reads your locally installed plugins and can install them to the remote with one click, optionally syncing plugin configuration and data.
+Remote Workspaces for DeepSeek Harness (v0.2): the remote machine runs the full DSH runtime, the local side manages hosts and renders the remote UI. The local page reads locally installed plugins and can install them to the remote via npm with one click, optionally syncing plugin configuration and data. Model credentials (DeepSeek API key or local DeepSeek account sign-in, plus third-party providers) can be proxied from this machine without leaving it.
 
 Design doc (Chinese): [docs/design.md](docs/design.md).
 
 ## English
 
-### Implemented in v0.1
+### Requirements
 
-- **Remote Workspaces page** (tabs: Workspaces / Remote Plugins / Operation Logs / Settings): manages hosts only (`~/.ssh/config` auto-discovery + manual entries; **on Windows, WSL distributions are discovered automatically**, see "WSL remotes" below) and keeps no local workspace registry. One-click connect / disconnect / stop remote runtime; an in-flight connection can be interrupted with the "Abort" button on the host card. Once a connection completes, the remote window opens automatically (overlay tab on Desktop, new browser tab on Web subject to popup blocking). After connecting, the host card lists the workspaces already present in the remote DSH (read from remote `$DSH_HOME/storages/workspace.json`), which can be opened directly in a remote window. Each host has a "Configure..." dialog: for SSH hosts it edits connection settings (display name, host, port, username, private key path and an optional write-only password), and for every host it sets the model credential source and "npm network config" (remote direct (default) / tunnel to local network) plus an optional npm registry mirror and Node download source mirror. The "Add SSH Host" form also supports the password plus npm network and credential options in one step. Hosts can be hidden from the list and shown again via the "Show hidden hosts" toggle. Operation steps and live logs are shown in the Operation Logs tab.
-- **Remote runtime (isolated managed root, VS Code Server style)**:
-  - Everything lives under `~/.dsh-remote-workspace/` on the remote: `runtime/` (Node + `@deepseek-ai/dsh` + pnpm), `home/` (dedicated `DSH_HOME` with managed profile `remote`), `agents/`, `run/`, `logs/`, `uploads/`, `backups/`.
-  - Never reads or writes the remote native `~/.dsh`. If the remote has no compatible Node, Node 24.22.3 is downloaded automatically (built-in sources: nodejs.org / npmmirror; a per-host Node download source mirror can override them), then DSH matching the local version is installed via npm. Runtime installation and plugin installation share the per-host "npm network config": remote direct (default, direct internet access) or SSH reverse tunnel through the local network.
-  - The managed profile is initialized from the `web` template on first connect.
-- **Local rendering**: on Desktop, uses `window.dshDesktop.browser` webview leases plus a persistent top tab bar — "Local DSH" is always the first tab, one remote tab per machine (separate webview/partition, switching does not reload, closing a tab only drops the tunnel and keeps the remote runtime alive by default; switching back to "Local DSH" shifts the local page down to make room for the tab bar). In a browser it falls back to `window.open` tabs.
-- **Remote Plugins page**: lists locally installed plugins with their remote status (not installed / installed / version mismatch / disabled / error / remote-only); supports installing to remote, syncing config/data, uninstalling, and "install all missing".
-  - Installation uses **npm install** instead of packing/uploading: generates `name@version` from the local version (git/tarball sources are passed through as-is) and runs remote `pluginManager/inspect` + `installBundle` against the registry; `link:`/`file:` local dev plugins are not supported for remote npm installation and are flagged in the preview.
-  - npm network config is per host ("Workspaces → Host → Configure...", applies to both runtime and plugin installation): **remote direct (default)** — the remote accesses the internet directly; **tunnel to local network** — a local HTTP/CONNECT proxy is exposed through a reverse SSH tunnel (in WSL, a Node relay inside the distro), so remote Node/DSH downloads, pnpm plugin installs and the remote DSH's own outbound requests all use the local network. An optional **npm registry mirror** (http(s) URL) is applied via `--registry` / `npm_config_registry` to both runtime npm install and remote DSH pnpm installs. An optional **Node download source mirror** (http(s) base URL using the Node dist layout `<base>/v<version>/<file>`, e.g. `https://npmmirror.com/mirrors/node`) replaces the built-in nodejs.org / npmmirror sources when Node is provisioned on the host. Changing the config restarts the remote runtime on the next connect to apply it.
-  - When pnpm build-script approval blocks the installation, offers "approve build scripts and retry"; on `restart-required`, restarts the remote runtime and reconnects automatically.
-- **Config & data sync** (Plan preview → confirm):
-  - Config: reads entries belonging to the plugin from the local profile `cordis.patch.yml` (preserving `!!js` tags and comments) and writes them into the remote managed profile; the default conflict policy is **keep remote**, optionally overwrite with local (backup first).
-  - Data: scans profile/home level plugin data dirs; automatically excludes secret files (`secrets.json`, `*.credentials.yaml`, `.env`, ...), logs/caches/lock files and symlinks; SQLite files are snapshotted consistently via `node:sqlite` `VACUUM INTO`, then swapped in with stale `-wal/-shm` cleaned up; backups are written to remote `backups/<opId>/` before changes.
-  - Backups before changes, per-file failure records, and backups kept for inspection after failures.
-- **Third-party model providers** (`llm-pi-ai` providers configured in the local DSH Models page) follow the host credential mode: `local-env` injects their provider configs into the remote managed profile and passes their API keys only through the remote launch environment; `local-proxy` routes them through the local credential proxy (`/providers/<id>` per provider, rewriting `baseURL` and injecting the real key per protocol — Bearer for OpenAI-compatible, `x-api-key` for Anthropic, `x-goog-api-key` for Gemini) so real keys and local-network gateways stay on this machine; providers without a `baseURL` cannot be proxied and are skipped with a log note. Switching back to `remote-native` restores the remote profile's own provider entries.
-- **Model credential source** (per host, in the host "Configure..." dialog together with npm network config): `local-proxy` (default, local credential proxy; real credentials never leave this machine), `local-env` (inject local key environment variables when starting the remote runtime), `remote-native` (remote managed credentials):
-  - `local-proxy` establishes a reverse tunnel on connect (SSH reverse port forwarding; in WSL, a Node relay inside the distro; the remote loopback fixed port is recorded in remote `run/remote.json` with mode 0600) to the local credential proxy; the remote runtime only receives placeholder credentials and a `DEEPSEEK_BASE_URL` pointing at the reverse port — no real key ever touches the remote disk.
-  - The local proxy resolves the DeepSeek credential at request time following the local DSH credential order (`.credentials.yaml` refs → process env → `$DSH_HOME/.env`), falling back to the local DeepSeek account sign-in record (`deepseek-account-platform/default` in `.credentials.yaml`) and preferring whichever matches the local default model route (`deepseek-account` prefers the account token). The account token is sent as `x-dsh-auth-token` plus client identity headers and only to the official `https://api.deepseek.com` origin. The placeholder credentials are replaced and requests go to the locally configured DeepSeek upstream (`DEEPSEEK_BASE_URL` or the official endpoint). The real credential never leaves the machine; after the tunnel is closed, remote model calls fail instead of falling back to direct connections.
-  - In `local-env` / `local-proxy` modes the local default model selection (`agent-default-model`, including `reasoningEffort`) is mirrored into the remote managed profile; the `deepseek-account` route is mapped to `deepseek-official` (the route that carries the injected credential). Switching back to `remote-native` restores the remote's own selection.
-  - The host "Configure..." dialog shows whether local DeepSeek credentials are available and their source (never echoes the key); switching the credential mode restarts the remote runtime on the next connect to apply it.
-- **WSL remotes (Windows host, experimental)**: on Windows, DSH discovers local WSL distributions via `wsl.exe --list --quiet` and lists them as `WSL · <distro>` hosts — **no sshd is needed inside WSL** (similar to VS Code Remote-WSL):
-  - The transport runs a POSIX shell inside the distro via `wsl.exe -d <distro> -- sh -s`; file read/write/backup/sync go through the shell + base64. The managed root stays at `~/.dsh-remote-workspace/` inside the distro, isolated from its native `~/.dsh`.
-  - Platform probing filters out `/mnt/<drive>` Windows PATH entries so Windows node/curl are not picked up by mistake.
-  - The local tunnel (Windows → WSL remote DSH port) relies on WSL localhost forwarding (`localhostForwarding`, on by default); reverse tunnels (local network proxy / local credential proxy) are multiplexed through the same Windows→WSL connection by a Node relay helper inside the distro, so no WSL → Windows outbound access or firewall rules are required.
-  - In "tunnel to local network" mode, if WSL has no Node yet, a Node archive is downloaded on the Windows host (from the built-in sources or the configured Node download source mirror) and uploaded/extracted to serve as relay and managed runtime; everything else (npm mirror, credential source, plugin install/sync, operation logs and i18n) is identical to SSH hosts.
-  - Only appears on Windows hosts (`process.platform === 'win32'`); WSL1 and WSL2 both work, WSL2 is recommended. WSL transport is marked **experimental** in the UI.
-- **Internationalization (Chinese / English)**: client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages all ship with Chinese and English dictionaries; the client registers dictionaries through the DSH `locale` service and follows "Settings → General → UI language" live (Chinese when Chinese is selected, English otherwise); the host localizes output per the `x-drw-locale` request header.
-- **Settings page (DSH Settings → Remote Workspace / the "Settings" tab in the panel)**: default sync config/data toggles, default conflict policy, window mode, remote managed root and profile name, DSH version override.
+- Local DSH `>= 0.3.0-rc.3` (Desktop or Web profile; Desktop recommended for the overlay multi-tab window).
+- Remote host: Linux or macOS reachable over SSH. On a Windows local host, local WSL distributions are discovered automatically (experimental, no sshd needed).
+- Development: Node.js `>= 22`.
+
+### Quick start
+
+1. Install the plugin in your local DSH profile (see [Installation](#installation-local-dsh)).
+2. Open **Remote Workspace** in the sidebar. Hosts from `~/.ssh/config` are listed automatically, and manual SSH hosts can be added; on Windows, WSL distributions are listed automatically too.
+3. Optionally open **Configure...** on a host: SSH connection fields and write-only password, npm network config, npm registry mirror, Node download source mirror, and model credential source.
+4. Click **Connect** — an in-flight connection can be aborted from the host card. Once connected, the remote window opens automatically (overlay tab on Desktop, new browser tab on Web subject to popup blocking), and workspaces already present on the remote DSH are listed on the card.
+5. Switch to the **Remote Plugins** tab to install local plugins to the remote, sync config/data, or uninstall; every change goes through a Plan preview before it is applied.
+
+### Features (v0.2)
+
+**Remote Workspaces page** (tabs: Workspaces / Remote Plugins / Operation Logs / Settings)
+
+- Manages hosts only, with no local workspace registry: `~/.ssh/config` auto-discovery + manual entries + WSL distributions on Windows.
+- Host card actions: Connect / Retry, Abort while connecting, Disconnect, Stop Remote Runtime, Configure..., Hide/Show (hidden hosts toggle), Remove (manual hosts only).
+- After connecting, the card lists remote DSH workspaces (read from remote `$DSH_HOME/storages/workspace.json`), each openable in a remote window.
+- Host "Configure..." dialog: SSH connection settings (display name, host, port, username, private key path, optional write-only password) plus per-host network and credential settings:
+  - **npm network config**: `remote direct` (default) or `tunnel to local network`;
+  - **npm registry mirror** (optional, http(s) URL);
+  - **Node download source mirror** (optional, http(s) base URL following the Node dist layout `<base>/v<version>/<file>`);
+  - **Model credential source**: `local-proxy` (default), `local-env`, `remote-native`, with live availability/source status of local credentials (never echoes secrets).
+- Operation steps and live logs are shown in the Operation Logs tab.
+
+**Remote runtime (isolated managed root, VS Code Server style)**
+
+- Everything lives under `~/.dsh-remote-workspace/` on the remote: `runtime/` (Node + `@deepseek-ai/dsh` + pnpm), `home/` (dedicated `DSH_HOME` with managed profile `remote`), `agents/`, `run/`, `logs/`, `uploads/`, `backups/`. The remote native `~/.dsh` is never read or written.
+- If the remote has no compatible Node, Node 24.22.3 is downloaded automatically (built-in sources: nodejs.org, then npmmirror; a per-host Node download source mirror replaces them), then DSH matching the local version is installed via npm and the managed profile is initialized from the `web` template on first connect.
+- Runtime installation and plugin installation share the per-host npm network config: **remote direct** accesses the internet from the remote; **tunnel to local network** exposes a local HTTP/CONNECT proxy through a reverse tunnel (SSH reverse port forwarding; a Node relay inside the distro for WSL) so Node/DSH downloads and pnpm installs use the local network. Optional npm registry and Node download mirrors apply as described above. Changing these settings restarts the remote runtime on the next connect to apply them.
+
+**Local rendering & window modes**
+
+- Desktop overlay multi-tab (default on Desktop): uses `window.dshDesktop.browser` webview leases plus a persistent top tab bar — "Local DSH" is always the first tab, one remote tab per machine (separate webview/partition, switching does not reload, closing a tab only drops the tunnel and keeps the remote runtime alive). On Windows the tab bar shares the 40px caption strip with DSH's own caption menu / sidebar toggle and reserves room for both.
+- Window mode setting: `auto` (default; overlay on Desktop when the bridge is available, otherwise a browser tab), `overlay` (in-window overlay tabs), `external-browser` (system browser window via `window.open`; subject to browser popup blocking and the shared `127.0.0.1` cookie jar across ports).
+
+**Remote Plugins page**
+
+- Lists locally installed plugins with remote status (not installed / installed / version mismatch / disabled / error / remote-only); supports install/update/reinstall to remote, sync config/data, uninstall, "install all missing", and batch install/uninstall.
+- Installation uses **npm install** instead of packing/uploading: builds `name@version` from the local version (git/tarball sources pass through as-is) and runs remote `pluginManager/inspect` + `installBundle` against the registry; `link:`/`file:` dev plugins cannot be installed remotely via npm and are flagged in the preview.
+- When pnpm build-script approval blocks an install, offers "approve build scripts and retry"; on `restart-required`, restarts the remote runtime and reconnects automatically.
+
+**Config & data sync** (Plan preview → confirm)
+
+- Config: reads the plugin's entries from the local profile `cordis.patch.yml` (preserving `!!js` tags and comments) and writes them into the remote managed profile; the default conflict policy is **keep remote**, with optional overwrite from local (backup first).
+- Data: scans profile/home-level plugin data directories; excludes secret files (`secrets.json`, `*.credentials.yaml`, `.env`, ...), logs/caches/lock files and symlinks; SQLite files are exported as consistent snapshots via `node:sqlite` `VACUUM INTO`, swapped in, and stale `-wal/-shm` files are cleaned up.
+- Backups are written to remote `backups/<opId>/` before changes; per-file failures are recorded and backups are kept for inspection.
+
+**Model credentials & model sync**
+
+- Credential source per host:
+  - `local-proxy` (default): establishes a reverse tunnel on connect to the local credential proxy (SSH reverse port forwarding; Node relay in WSL; remote loopback port recorded in remote `run/remote.json` 0600). The remote runtime only receives a placeholder credential and a `DEEPSEEK_BASE_URL` pointing at the reverse port — real credentials never touch the remote disk. At request time the proxy resolves the local DeepSeek credential (API key from `.credentials.yaml` refs → process env → `$DSH_HOME/.env`; falls back to the local DeepSeek account sign-in record `deepseek-account-platform/default`; prefers whichever matches the local default model route). Account tokens are sent as `x-dsh-auth-token` plus client identity headers and only to the official `https://api.deepseek.com` origin. When the tunnel is down, remote model calls fail instead of falling back to direct connections.
+  - `local-env`: injects local key environment variables into the remote launch environment (process env only, not written to disk; API key only) and injects third-party provider configs into the remote profile.
+  - `remote-native`: uses the remote managed home's own credentials (configure under Models in the remote window).
+- Third-party model providers (`llm-pi-ai` providers from the local DSH Models page) follow the credential mode: `local-proxy` forwards them through `/providers/<id>` with per-protocol real keys (Bearer for OpenAI-compatible, `x-api-key` for Anthropic, `x-goog-api-key` for Gemini) so keys and local-network gateways stay on this machine; `local-env` injects their configs and passes keys via the launch env. Providers without a `baseURL` cannot be proxied and are skipped with a log note. Switching back to `remote-native` restores the remote profile's own entries.
+- Default model sync: in `local-env` / `local-proxy` modes the local `agent-default-model` selection (provider, model, `reasoningEffort`) is mirrored into the remote managed profile; the `deepseek-account` route is mapped to `deepseek-official` (the route that carries the injected credential). Switching back to `remote-native` restores the remote's own selection.
+- Switching the credential mode restarts the remote runtime on the next connect to apply it.
+
+**WSL remotes (Windows host, experimental)**
+
+- WSL distributions are discovered via `wsl.exe --list --quiet` and listed as `WSL · <distro>` hosts — no sshd needed inside WSL.
+- The transport runs a POSIX shell inside the distro via `wsl.exe -d <distro> -- sh -s`; file read/write/backup/sync go through the shell + base64. The managed root stays at `~/.dsh-remote-workspace/` inside the distro.
+- Platform probing filters out `/mnt/<drive>` Windows PATH entries so Windows node/curl are not picked up by mistake.
+- The local tunnel (Windows → WSL) relies on WSL localhost forwarding (`localhostForwarding`, on by default); reverse tunnels (local network proxy / local credential proxy) are multiplexed through the same connection by a Node relay helper inside the distro, so no WSL → Windows outbound access or firewall rules are required.
+- In "tunnel to local network" mode, if WSL has no Node yet, a Node archive is downloaded on the Windows host (built-in sources or the configured Node download source mirror) and uploaded/extracted to serve as relay and managed runtime; everything else is identical to SSH hosts.
+- Only appears on Windows hosts (`process.platform === 'win32'`); WSL2 is recommended.
+
+**Internationalization (Chinese / English)**
+
+- Client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages ship with Chinese and English dictionaries; the client follows "Settings → General → UI language" live and the host localizes output per the `x-drw-locale` request header.
+
+**Settings page (DSH Settings → Remote Workspace / the "Settings" tab in the panel)**
+
+- Default sync config/data toggles, default conflict policy, window mode, remote managed root and profile name, DSH version override (empty follows local).
 
 ### Not yet implemented (future versions)
 
@@ -55,7 +102,12 @@ After installing this plugin in your local DSH (Desktop or Web profile), a "Remo
 dsh plugin --profile desktop add @x-man007/dsh-remote-workspace
 ```
 
-During development you can also link this directory into the profile's `node_modules/@x-man007/dsh-remote-workspace` and add the package name to `<profile>/package.json`'s `dependencies` and `dsh.profile.bundles`.
+For development, build the project and link the local directory into a profile instead (the profile loads `lib/` directly):
+
+```bash
+npm run build
+dsh plugin --profile desktop add link:/absolute/path/to/dsh-remote-workspace
+```
 
 ### Development
 
@@ -69,16 +121,30 @@ npm test               # unit + local shell launcher tests (WSL2 integration tes
 Layout:
 
 ```text
-src/host/      local control plane: SSH, remote runtime, tunnels, remote API, plugin sync, config/data sync, local routes
+src/host/      local control plane: SSH/WSL transports, remote runtime, tunnels, remote API, credential proxy, model providers, plugin sync, config/data sync, local routes
 src/client/    React local UI: workspaces, remote plugins, plan preview, overlay multi-tab window, settings page
 src/shared/    types shared between host and client
 docs/          design doc (Chinese)
+scripts/       client bundle build
+test/          node:test suites
 ```
+
+### Releasing to npm
+
+- Version lives in `package.json`, `package-lock.json` and `dsh.plugin.json`; bump all three (e.g. `npm version 0.2.1 --no-git-tag-version`) and commit.
+- Push a tag `vX.Y.Z` matching the package version (via proxy if needed):
+
+```bash
+git tag -a v0.2.1 -m "release v0.2.1"
+git push origin v0.2.1
+```
+
+- [.github/workflows/publish.yml](.github/workflows/publish.yml) runs on `v*` tags: verifies the tag matches `package.json`, runs `npm ci` and `npm run typecheck`, then publishes with **npm Trusted Publishing (OIDC)** — no npm token secret required (the GitHub Actions trusted publisher is configured on the npm package). `prepack` builds host/client before publishing.
 
 ### Remote files & uninstall
 
 - All remote files live under `~/.dsh-remote-workspace/`; to completely remove the remote environment, `pkill` the DSH process on the remote, then `rm -rf ~/.dsh-remote-workspace`.
-- The remote native `~/.dsh` and `~/.agents` are never read or modified by default (a "reuse remote ~/.agents" option is reserved in settings but not wired in v0.1).
+- The remote native `~/.dsh` and `~/.agents` are never read or modified.
 
 ### License
 
@@ -88,40 +154,87 @@ MIT
 
 ## 简体中文
 
-DeepSeek Harness 的远程工作区插件（v0.1）：远端为运行时、本地负责渲染；本地页面读取本地已装插件，可一键安装到远端并可选同步插件配置与数据。
+DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整的 DSH 运行时，本地只做主机管理与远端 UI 渲染。本地页面读取本地已安装插件，可一键通过 npm 安装到远端并可选同步插件配置与数据；模型凭据（DeepSeek API Key 或本地 DeepSeek 账号登录，以及第三方模型提供商）可经本机代理提供，真实凭据不出本机。
 
 设计文档见 [docs/design.md](docs/design.md)。
 
-### 当前版本（v0.1）已实现
+### 环境要求
 
-- **远程工作区页**（页签：工作区 / 远程插件 / 操作日志 / 设置）：只维护主机（`~/.ssh/config` 自动读取 + 手动登记；**Windows 本机自动发现 WSL 分发版**，见下文「WSL 远端」），不维护本地工作区登记；一键连接/断开/停止远端运行时，连接过程中可通过主机卡片的「中断」按钮中止连接；连接完成后自动打开远端窗口（桌面端为覆盖标签页，Web 端为新浏览器标签页、受弹窗拦截影响）；连接后在主机卡片中显示远端 DSH 已有的工作区（读取远端 `$DSH_HOME/storages/workspace.json`），可直接打开远端窗口；每台主机可通过「配置...」按钮配置：SSH 主机可修改连接参数（显示名称、地址、端口、用户名、私钥路径及可选的只写密码），所有主机都可配置模型凭据来源与「npm 网络配置」（远端直装（默认）/ 隧道到本地网络）及可选 npm 镜像源、Node 下载源镜像；「添加 SSH 主机」表单同样支持一次填写密码、npm 网络配置与模型凭据；主机支持从列表隐藏并通过「显示已隐藏的主机」重新显示；操作步骤与实时日志在「操作日志」页签展示。
-- **远端运行时（隔离托管根，对标 VS Code Server）**：
-  - 全部落在远端 `~/.dsh-remote-workspace/`：`runtime/`（Node + `@deepseek-ai/dsh` + pnpm）、`home/`（独立 `DSH_HOME` 与托管 profile `remote`）、`agents/`、`run/`、`logs/`、`uploads/`、`backups/`；
-  - 不读写远端原生 `~/.dsh`；远端无兼容 Node 时自动下载 Node 24.22.3（内置源 nodejs.org / npmmirror，可按主机配置 Node 下载源镜像覆盖），再用 npm 安装与本地版本一致的 DSH；运行时安装与插件安装共用主机级「npm 网络配置」：默认远端直装（直接访问外网），也可按主机切换为经 SSH 反向隧道走本地网络；
-  - 首次连接自动用 web 模板初始化托管 profile。
-- **本地渲染**：桌面端使用 `window.dshDesktop.browser` webview 租约 + 顶部统一标签栏——「本地 DSH」作为第一个固定标签，每台机器一个远端标签（独立 webview/partition，切换不重载，关闭标签只断隧道、默认保活远端运行时；标签栏常驻，切回「本地 DSH」时本地页面整体下移让出标签栏）；浏览器端降级为 `window.open` 新标签页。
-- **远程插件页**：列出本地已安装插件与远端状态差异（未安装/已安装/版本不一致/已停用/异常/仅远端）；支持安装到远程、同步配置/数据、卸载，以及「安装全部缺失」。
-  - 安装：不再打包上传，改为 **npm 安装**——按本地版本生成 `name@version`（git/tarball 源透传原 spec），远端 `pluginManager/inspect` + `installBundle` 从 registry 安装；`link:`/`file:` 本地开发插件不支持远端 npm 安装并在预览中提示；
-  - npm 网络配置按主机配置（「工作区 → 主机 → 配置...」，同时作用于运行时安装与插件安装）：**远端直装（默认）**——远端直接访问外网；**隧道到本地网络**——本地起 HTTP/CONNECT 代理并经反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继），远端下载 Node / npm 安装 DSH 运行时、pnpm 安装插件以及远端 DSH 自身的出网请求都走本机网络；可选 **npm 镜像源**（http(s) URL），通过 `--registry` / `npm_config_registry` 同时作用于运行时 npm install 与远端 DSH 的 pnpm 安装；可选 **Node 下载源镜像**（http(s) 基地址，保持 Node dist 目录结构 `<base>/v<version>/<file>`，如 `https://npmmirror.com/mirrors/node`），设置后替代内置的 nodejs.org / npmmirror 下载源。修改配置后下次连接自动重启远端运行时以应用；
-  - 被 pnpm 构建脚本审批拦截时给出「批准构建脚本并重试」；`restart-required` 时自动重启远端运行时并重建连接。
-- **配置与数据同步**（Plan 预览 → 确认执行）：
-  - 配置：读取本地 profile `cordis.patch.yml` 中属于该插件的条目（保留 `!!js` 与注释），写入远端托管 profile；冲突策略默认**保留远端**，可选本地覆盖（先备份）；
-  - 数据：扫描 profile/home 级插件数据目录；自动排除密钥文件（`secrets.json`、`*.credentials.yaml`、`.env` 等）、日志/缓存/锁文件与符号链接；SQLite 文件用 `node:sqlite` 的 `VACUUM INTO` 取一致快照后替换并清理旧 `-wal/-shm`；写入前备份到远端 `backups/<opId>/`；
-  - 变更前备份、单文件失败记录、失败后保留备份可查。
-- **第三方模型提供商**（本地 DSH 模型页配置的 `llm-pi-ai` 提供商）跟随主机凭据模式生效：`local-env` 会把提供商配置注入远端托管 profile，并只通过远端启动环境变量传入其 API 密钥；`local-proxy` 则经由本地凭据代理（每个提供商路径 `/providers/<id>`）转发并按协议注入真实密钥（OpenAI 兼容用 Bearer、Anthropic 用 `x-api-key`、Gemini 用 `x-goog-api-key`），真实密钥与本地内网网关都留在本机；未声明 `baseURL` 的提供商无法代理，会跳过并记录日志。切回 `remote-native` 时恢复远端 profile 原有的提供商配置。
-- **模型凭据来源**（按主机配置，在主机「配置...」弹窗中与 npm 网络配置同一页面）：`local-proxy`（默认，本地凭据代理，真实凭据不出本机）、`local-env`（启动远端运行时注入本地密钥环境变量）、`remote-native`（远端托管凭据）：
-  - `local-proxy` 在连接时建立反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继，远端回环固定端口，记录于远端 `run/remote.json` 0600）→ 本机凭据代理；远端运行时只注入占位凭据与指向反向端口的 `DEEPSEEK_BASE_URL`，不落盘任何真实密钥；
-  - 本机代理按本地 DSH 凭据解析顺序实时读取 DeepSeek 凭据（`.credentials.yaml` refs → 进程环境变量 → `$DSH_HOME/.env`），无 API Key 时回退到本地 DeepSeek 账号登录记录（`.credentials.yaml` 的 `deepseek-account-platform/default`），并跟随本地默认模型路由选择（`deepseek-account` 优先账号 token）；账号 token 以 `x-dsh-auth-token` + 客户端标识头发送，且只发往官方 `https://api.deepseek.com` 源站，替换占位凭据后转发到本地配置的 DeepSeek 上游（`DEEPSEEK_BASE_URL` 或官方端点）；真实凭据不出本机，断开隧道后远端模型调用失败而非降级直连；
-  - `local-env` / `local-proxy` 模式下同时把本地默认模型选择（`agent-default-model`，含 `reasoningEffort`）同步到远端托管 profile：账号路由 `deepseek-account` 映射为持有注入凭据的 `deepseek-official`；切回 `remote-native` 时恢复远端原有选择；
-  - 主机「配置...」弹窗显示本机 DeepSeek 凭据是否可用及来源（不回显密钥）；切换凭据模式后下次连接自动重启远端运行时以应用。
-- **WSL 远端（Windows 本机，实验性）**：Windows 上的 DSH 自动通过 `wsl.exe --list --quiet` 发现本机 WSL 分发版，作为 `WSL · <distro>` 主机列出，**不需要在 WSL 里配置 sshd**（类似 VS Code Remote-WSL）：
-  - 传输层通过 `wsl.exe -d <distro> -- sh -s` 在分发版内执行 POSIX shell，文件读写/备份/同步经 shell + base64 完成；托管根仍在分发版内 `~/.dsh-remote-workspace/`，与远端原生 `~/.dsh` 隔离；
-  - 平台探测会过滤 `/mnt/<盘符>` 的 Windows PATH 条目，避免误选 Windows 的 node/curl；
-  - 本地隧道（Windows → WSL 远端 DSH 端口）依赖 WSL 的 localhost 转发（`localhostForwarding`，默认开启）；反向隧道（本地网络代理 / 本地凭据代理）由分发版内 Node 中继 helper 经同一条 Windows→WSL 连接复用，不依赖 WSL → Windows 出站网络或防火墙放行；
-  - 「隧道到本地网络」模式下若 WSL 尚无 Node，会先在本机下载 Node 压缩包（使用内置源或配置的 Node 下载源镜像）并上传解压作为中继与托管运行时；其余配置（npm 镜像源、凭据来源、插件安装/同步、操作日志与 i18n）与 SSH 主机完全一致；
-  - 仅在 Windows 本机（`process.platform === 'win32'`）出现；WSL1 / WSL2 均可，推荐 WSL2；界面中标记为「实验性」。
-- **多语言（中 / 英）**：客户端界面、设置页、远端标签栏，以及宿主侧的操作步骤与日志、计划预览、错误提示均提供中文与英文词典；客户端通过 DSH `locale` 服务注册词典并跟随「设置 → 通用 → 界面语言」即时切换（选中文用中文，其余语言回退英文）；宿主侧按请求头 `x-drw-locale` 输出对应语言文案。
-- **设置页（DSH 设置 → 远程工作区 / 面板「设置」页签）**：默认同步配置/数据开关、默认冲突策略、窗口形态、远端管理根与 profile 名、DSH 版本覆盖。
+- 本地 DSH `>= 0.3.0-rc.3`（Desktop 或 Web profile；桌面端推荐，用于浮层多标签窗口）。
+- 远端主机：可通过 SSH 访问的 Linux 或 macOS；Windows 本机会自动发现本机 WSL 分发版（实验性，无需 sshd）。
+- 开发：Node.js `>= 22`。
+
+### 快速开始
+
+1. 在本地 DSH profile 中安装插件（见[安装](#安装本地-dsh)）。
+2. 打开侧栏的 **远程工作区**：`~/.ssh/config` 中的主机自动列出，也可手动添加 SSH 主机；Windows 下自动列出 WSL 分发版。
+3. 可选：在主机卡片点「配置...」，设置 SSH 连接参数与只写密码、npm 网络配置、npm 镜像源、Node 下载源镜像、模型凭据来源。
+4. 点击「连接」——连接过程中可随时用主机卡片的「中断」按钮中止；连接完成后自动打开远端窗口（桌面端为浮层标签页，Web 端为新浏览器标签页、受弹窗拦截影响），卡片上会列出远端 DSH 已有的工作区。
+5. 切到 **远程插件** 页签，可把本地插件安装到远端、同步配置/数据或卸载；所有变更先经过 Plan 预览再执行。
+
+### 当前版本（v0.2）已实现
+
+**远程工作区页**（页签：工作区 / 远程插件 / 操作日志 / 设置）
+
+- 只维护主机，不维护本地工作区登记：`~/.ssh/config` 自动读取 + 手动登记 + Windows 本机 WSL 分发版自动发现。
+- 主机卡片操作：连接 / 重试、连接中「中断」、断开、停止远端运行时、配置...、隐藏 / 显示（「显示已隐藏的主机」）、移除（仅手动登记主机）。
+- 连接后在卡片列出远端 DSH 已有工作区（读取远端 `$DSH_HOME/storages/workspace.json`），可直接在远端窗口打开。
+- 主机「配置...」弹窗：SSH 连接参数（显示名称、地址、端口、用户名、私钥路径、可选的只写密码）以及按主机配置的网络与凭据项：
+  - **npm 网络配置**：远端直装（默认）/ 隧道到本地网络；
+  - **npm 镜像源**（可选，http(s) URL）；
+  - **Node 下载源镜像**（可选，http(s) 基地址，保持 Node dist 目录结构 `<base>/v<version>/<file>`）；
+  - **模型凭据来源**：`local-proxy`（默认）/ `local-env` / `remote-native`，并实时显示本机凭据是否可用及来源（不回显密钥）。
+- 操作步骤与实时日志在「操作日志」页签展示。
+
+**远端运行时（隔离托管根，对标 VS Code Server）**
+
+- 全部落在远端 `~/.dsh-remote-workspace/`：`runtime/`（Node + `@deepseek-ai/dsh` + pnpm）、`home/`（独立 `DSH_HOME` 与托管 profile `remote`）、`agents/`、`run/`、`logs/`、`uploads/`、`backups/`；不读写远端原生 `~/.dsh`。
+- 远端无兼容 Node 时自动下载 Node 24.22.3（内置源 nodejs.org → npmmirror 回退；配置了 Node 下载源镜像则用镜像），再用 npm 安装与本地版本一致的 DSH；首次连接自动用 `web` 模板初始化托管 profile。
+- 运行时安装与插件安装共用主机级 npm 网络配置：**远端直装**——远端直接访问外网；**隧道到本地网络**——本地起 HTTP/CONNECT 代理并经反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继）供下载 Node/DSH 与 pnpm 安装走本机网络。可选 npm 镜像源与 Node 下载源镜像如上。修改后下次连接自动重启远端运行时以应用。
+
+**本地渲染与窗口形态**
+
+- 桌面端浮层多标签（桌面默认）：`window.dshDesktop.browser` webview 租约 + 顶部常驻标签栏——「本地 DSH」固定为第一个标签，每台机器一个远端标签（独立 webview/partition，切换不重载，关闭标签只断隧道、默认保活远端运行时）。Windows 下标签栏与 DSH 自身标题条（应用/编辑菜单、侧栏折叠按钮）共用顶部 40px 并为其留位，避免重叠。
+- 设置页「窗口形态」：`auto`（默认；桌面端有浮层桥时用浮层，否则浏览器新标签页）、`overlay`（主窗口内浮层多标签）、`external-browser`（系统浏览器窗口，`window.open`；受浏览器弹窗拦截与同主机 `127.0.0.1` 多端口共享 Cookie 罐限制）。
+
+**远程插件页**
+
+- 列出本地已安装插件及远端状态（未安装 / 已安装 / 版本不一致 / 已停用 / 异常 / 仅远端）；支持安装/更新/重装到远端、同步配置/数据、卸载、「安装全部缺失」、批量安装/卸载。
+- 安装采用 **npm 安装**（不打包上传）：按本地版本生成 `name@version`（git/tarball 源透传原 spec），远端 `pluginManager/inspect` + `installBundle` 从 registry 安装；`link:`/`file:` 本地开发插件不支持远端 npm 安装并在预览中提示。
+- 被 pnpm 构建脚本审批拦截时给出「批准构建脚本并重试」；`restart-required` 时自动重启远端运行时并重建连接。
+
+**配置与数据同步**（Plan 预览 → 确认执行）
+
+- 配置：读取本地 profile `cordis.patch.yml` 中属于该插件的条目（保留 `!!js` 与注释），写入远端托管 profile；冲突策略默认**保留远端**，可选本地覆盖（先备份）。
+- 数据：扫描 profile/home 级插件数据目录；自动排除密钥文件（`secrets.json`、`*.credentials.yaml`、`.env` 等）、日志/缓存/锁文件与符号链接；SQLite 文件用 `node:sqlite` 的 `VACUUM INTO` 取一致快照后替换并清理旧 `-wal/-shm`。
+- 写入前备份到远端 `backups/<opId>/`；单文件失败记录，失败后保留备份可查。
+
+**模型凭据与模型同步**
+
+- 按主机的模型凭据来源：
+  - `local-proxy`（默认）：连接时建立反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继；远端回环端口记录于远端 `run/remote.json` 0600）→ 本机凭据代理。远端运行时只拿到占位凭据与指向反向端口的 `DEEPSEEK_BASE_URL`，真实凭据不落远端磁盘。本机代理按请求实时解析本地 DeepSeek 凭据（API Key：`.credentials.yaml` refs → 进程环境变量 → `$DSH_HOME/.env`；无 API Key 时回退本地 DeepSeek 账号登录记录 `deepseek-account-platform/default`；两者都有时跟随本地默认模型路由选择）。账号 token 以 `x-dsh-auth-token` + 客户端标识头发送，且只发往官方 `https://api.deepseek.com` 源站。隧道断开后远端模型调用直接失败，不降级直连。
+  - `local-env`：启动远端运行时注入本地密钥环境变量（只存在远端进程环境，不落盘；仅 API Key），并把第三方模型提供商配置注入远端 profile。
+  - `remote-native`：使用远端托管 home 自己的凭据（在远端窗口 Models 中配置）。
+- 第三方模型提供商（本地 DSH 模型页配置的 `llm-pi-ai` 提供商）跟随凭据模式生效：`local-proxy` 经 `/providers/<id>` 转发并按协议注入真实密钥（OpenAI 兼容 Bearer、Anthropic `x-api-key`、Gemini `x-goog-api-key`），真实密钥与本地内网网关留在本机；`local-env` 注入其配置并通过启动环境变量传入密钥。未声明 `baseURL` 的提供商无法代理，跳过并记录日志。切回 `remote-native` 恢复远端 profile 原有配置。
+- 默认模型同步：`local-env` / `local-proxy` 模式下把本地 `agent-default-model`（provider、model、`reasoningEffort`）镜像到远端托管 profile；账号路由 `deepseek-account` 映射为持有注入凭据的 `deepseek-official`；切回 `remote-native` 时恢复远端原有选择。
+- 切换凭据模式后下次连接自动重启远端运行时以应用。
+
+**WSL 远端（Windows 本机，实验性）**
+
+- 通过 `wsl.exe --list --quiet` 自动发现本机 WSL 分发版，作为 `WSL · <distro>` 主机列出——**不需要在 WSL 里配置 sshd**。
+- 传输层通过 `wsl.exe -d <distro> -- sh -s` 在分发版内执行 POSIX shell，文件读写/备份/同步经 shell + base64 完成；托管根仍在分发版内 `~/.dsh-remote-workspace/`。
+- 平台探测过滤 `/mnt/<盘符>` 的 Windows PATH 条目，避免误选 Windows 的 node/curl。
+- 本地隧道（Windows → WSL）依赖 WSL localhost 转发（`localhostForwarding`，默认开启）；反向隧道（本地网络代理 / 本地凭据代理）由分发版内 Node 中继 helper 经同一条 Windows→WSL 连接复用，不依赖 WSL → Windows 出站网络或防火墙放行。
+- 「隧道到本地网络」模式下若 WSL 尚无 Node，会在本机下载 Node 压缩包（使用内置源或配置的 Node 下载源镜像）并上传解压作为中继与托管运行时；其余与 SSH 主机完全一致。
+- 仅在 Windows 本机（`process.platform === 'win32'`）出现；推荐 WSL2。
+
+**多语言（中 / 英）**
+
+- 客户端界面、设置页、远端标签栏，以及宿主侧操作步骤/日志、计划预览与错误提示均提供中英文词典；客户端跟随「设置 → 通用 → 界面语言」即时切换，宿主侧按请求头 `x-drw-locale` 输出对应语言文案。
+
+**设置页（DSH 设置 → 远程工作区 / 面板「设置」页签）**
+
+- 默认同步配置/数据开关、默认冲突策略、窗口形态、远端管理根与 profile 名、DSH 版本覆盖（留空跟随本地）。
 
 ### 尚未实现（后续版本）
 
@@ -139,7 +252,12 @@ DeepSeek Harness 的远程工作区插件（v0.1）：远端为运行时、本�
 dsh plugin --profile desktop add @x-man007/dsh-remote-workspace
 ```
 
-开发期也可把本目录链接进 profile 的 `node_modules/@x-man007/dsh-remote-workspace`，并把包名加入 `<profile>/package.json` 的 `dependencies` 与 `dsh.profile.bundles`。
+开发期请先构建，再把本地目录链接进 profile（profile 直接加载 `lib/`）：
+
+```bash
+npm run build
+dsh plugin --profile desktop add link:/本仓库绝对路径/dsh-remote-workspace
+```
 
 ### 开发
 
@@ -153,16 +271,30 @@ npm test               # 单元测试 + 本地 shell 启动器测试（WSL2 集�
 目录：
 
 ```text
-src/host/      本地控制面：SSH、远端运行时、隧道、远端 API、插件同步、配置/数据同步、本地路由
+src/host/      本地控制面：SSH/WSL 传输、远端运行时、隧道、远端 API、凭据代理、模型提供商、插件同步、配置/数据同步、本地路由
 src/client/    React 本地页面：工作区、远程插件、计划预览、浮层多标签窗口、设置页
 src/shared/    宿主/客户端共享类型
 docs/          设计文档
+scripts/       客户端打包脚本
+test/          node:test 测试
 ```
+
+### 发布到 npm
+
+- 版本号位于 `package.json`、`package-lock.json`、`dsh.plugin.json` 三处，需同步修改（如 `npm version 0.2.1 --no-git-tag-version`）并提交。
+- 推送与包版本一致的 tag `vX.Y.Z`（必要时走代理）：
+
+```bash
+git tag -a v0.2.1 -m "release v0.2.1"
+git push origin v0.2.1
+```
+
+- [.github/workflows/publish.yml](.github/workflows/publish.yml) 在 `v*` tag 上运行：校验 tag 与 `package.json` 版本一致 → `npm ci` → `npm run typecheck` → 通过 **npm Trusted Publishing（OIDC）** 发布，无需 npm Token Secret（已在 npm 包上配置 GitHub Actions 信任发布者）。`prepack` 会在发布前自动构建 host/client。
 
 ### 远端落盘与卸载
 
 - 所有远端文件都在 `~/.dsh-remote-workspace/`；完全卸载远端环境 = 在远端 `pkill` 对应 DSH 进程后 `rm -rf ~/.dsh-remote-workspace`。
-- 远端原生 `~/.dsh`、`~/.agents` 默认不被读取或修改（可选设置里仍预留「复用远端 ~/.agents」，v0.1 暂未接线）。
+- 远端原生 `~/.dsh`、`~/.agents` 默认不被读取或修改。
 
 ### 许可证
 
