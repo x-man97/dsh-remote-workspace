@@ -10,6 +10,14 @@ const WINDOW_HINT_KEY: Record<Settings['windowMode'], I18nKey> = {
   'external-browser': 'settings.window.hint.externalBrowser',
 }
 
+/** Overlay multi-tab rendering needs the desktop webview lease bridge; browser (web) builds lack it. */
+function hasOverlayBridge(): boolean {
+  if (typeof window === 'undefined') return false
+  const bridge = (window as unknown as { dshDesktop?: { browser?: unknown } }).dshDesktop?.browser
+  if (bridge === null || typeof bridge !== 'object') return false
+  return typeof (bridge as { acquire?: unknown }).acquire === 'function'
+}
+
 export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings: Settings) => void } = {}): ReactElement {
   const t = useI18n()
   const [settings, setSettings] = useState<Settings | undefined>()
@@ -54,8 +62,7 @@ export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings
 
   const embedded = props.embedded === true
 
-  if (settings === undefined) {
-    const loading = (
+  if (settings === undefined) {    const loading = (
       <div className="drw-hint">
         {error === undefined ? t('settings.loading') : t('settings.loadFailed', { message: error })}
       </div>
@@ -73,6 +80,10 @@ export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings
       </div>
     )
   }
+
+  const overlayAvailable = hasOverlayBridge()
+  const windowMode: Settings['windowMode'] =
+    settings.windowMode === 'overlay' && !overlayAvailable ? 'auto' : settings.windowMode
 
   const actions = (
     <div className="drw-settings">
@@ -137,14 +148,14 @@ export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings
           <select
             id="drw-window-mode"
             className="drw-select"
-            value={settings.windowMode}
+            value={windowMode}
             onChange={(event) => update('windowMode', event.target.value as Settings['windowMode'])}
           >
             <option value="auto">{t('settings.window.auto')}</option>
-            <option value="overlay">{t('settings.window.overlay')}</option>
+            {overlayAvailable && <option value="overlay">{t('settings.window.overlay')}</option>}
             <option value="external-browser">{t('settings.window.externalBrowser')}</option>
           </select>
-          <span className="drw-hint">{t(WINDOW_HINT_KEY[settings.windowMode])}</span>
+          <span className="drw-hint">{t(WINDOW_HINT_KEY[windowMode])}</span>
         </div>
       </div>
 
