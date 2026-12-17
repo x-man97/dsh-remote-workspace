@@ -77,6 +77,9 @@ export const zh = {
   'network.tunnelShort': '隧道',
   'network.registry': 'npm 镜像源（可选，留空使用官方默认）',
   'network.registryHint': '同时用于运行时安装（DSH/pnpm 的 npm 安装）与插件安装（pnpm 经 registry）。',
+  'network.nodeMirror': 'Node 下载源（可选，留空使用内置默认）',
+  'network.nodeMirrorHint':
+    '镜像基地址，保持 Node dist 目录结构（<base>/v<version>/<file>），如 https://npmmirror.com/mirrors/node；设置后替代内置的 nodejs.org / npmmirror 下载源（远端缺少兼容 Node 时使用）。',
 
   'workspaces.connectHint': '连接后显示远端已有的工作区。',
   'workspaces.loadFailed': '读取远端工作区失败：{message}',
@@ -103,6 +106,7 @@ export const zh = {
   'machine.identityFile': '私钥 {file}',
   'machine.npmNetwork': 'npm 网络配置：{mode}',
   'machine.npmRegistry': 'npm 源：{registry}',
+  'machine.nodeMirror': 'Node 源：{mirror}',
   'machine.credentialMode': '凭据：{mode}',
   'credential.short.remoteNative': '远端托管',
   'credential.short.localEnv': '本地环境变量',

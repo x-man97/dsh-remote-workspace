@@ -84,7 +84,12 @@ interface MachineSession {
   proxyTunnel?: RemoteProxyTunnel
   credentialProxy?: LocalCredentialProxy
   credentialForward?: ReverseForward
-  installConfig?: { installNetwork: InstallNetwork; npmRegistry: string; credentialMode: CredentialMode }
+  installConfig?: {
+    installNetwork: InstallNetwork
+    npmRegistry: string
+    nodeMirror: string
+    credentialMode: CredentialMode
+  }
   tunnel?: Tunnel
   runtime?: RemoteRuntime
   paths?: RemotePaths
@@ -184,6 +189,7 @@ export class RemoteWorkspaceService {
       return {
         installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
         ...(typeof record?.npmRegistry === 'string' && record.npmRegistry !== '' ? { npmRegistry: record.npmRegistry } : {}),
+        ...(typeof record?.nodeMirror === 'string' && record.nodeMirror !== '' ? { nodeMirror: record.nodeMirror } : {}),
         credentialMode,
       }
     }
@@ -255,6 +261,7 @@ export class RemoteWorkspaceService {
       password?: string
       installNetwork?: InstallNetwork
       npmRegistry?: string
+      nodeMirror?: string
       credentialMode?: CredentialMode
     },
     t: Translator,
@@ -268,13 +275,17 @@ export class RemoteWorkspaceService {
     const name = (input.name ?? '').trim() || `${user}@${host}`
     const identityFile = (input.identityFile ?? '').trim()
     const hasConfigInput =
-      input.installNetwork !== undefined || input.npmRegistry !== undefined || input.credentialMode !== undefined
+      input.installNetwork !== undefined ||
+      input.npmRegistry !== undefined ||
+      input.nodeMirror !== undefined ||
+      input.credentialMode !== undefined
     const nextConfig = hasConfigInput
       ? this.resolveMachineConfigPatch(
-          { installNetwork: 'direct', npmRegistry: '', credentialMode: DEFAULT_CREDENTIAL_MODE },
+          { installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: DEFAULT_CREDENTIAL_MODE },
           {
             ...(input.installNetwork === undefined ? {} : { installNetwork: input.installNetwork }),
             ...(input.npmRegistry === undefined ? {} : { npmRegistry: input.npmRegistry }),
+            ...(input.nodeMirror === undefined ? {} : { nodeMirror: input.nodeMirror }),
             ...(input.credentialMode === undefined ? {} : { credentialMode: input.credentialMode }),
           },
           t,
@@ -298,6 +309,7 @@ export class RemoteWorkspaceService {
       configs[machine.id] = {
         installNetwork: nextConfig.installNetwork,
         ...(nextConfig.npmRegistry === '' ? {} : { npmRegistry: nextConfig.npmRegistry }),
+        ...(nextConfig.nodeMirror === '' ? {} : { nodeMirror: nextConfig.nodeMirror }),
         credentialMode: nextConfig.credentialMode,
       }
       this.store.machineConfig.save(configs)
@@ -583,6 +595,7 @@ export class RemoteWorkspaceService {
   private machineConfigFor(machineId: string): {
     installNetwork: InstallNetwork
     npmRegistry: string
+    nodeMirror: string
     credentialMode: CredentialMode
   } {
     const record = this.store.machineConfig.load()[machineId]
@@ -595,15 +608,16 @@ export class RemoteWorkspaceService {
     return {
       installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
       npmRegistry: typeof record?.npmRegistry === 'string' ? record.npmRegistry : '',
+      nodeMirror: typeof record?.nodeMirror === 'string' ? record.nodeMirror : '',
       credentialMode,
     }
   }
 
   private resolveMachineConfigPatch(
-    current: { installNetwork: InstallNetwork; npmRegistry: string; credentialMode: CredentialMode },
-    input: { installNetwork?: unknown; npmRegistry?: unknown; credentialMode?: unknown },
+    current: { installNetwork: InstallNetwork; npmRegistry: string; nodeMirror: string; credentialMode: CredentialMode },
+    input: { installNetwork?: unknown; npmRegistry?: unknown; nodeMirror?: unknown; credentialMode?: unknown },
     t: Translator,
-  ): { installNetwork: InstallNetwork; npmRegistry: string; credentialMode: CredentialMode } {
+  ): { installNetwork: InstallNetwork; npmRegistry: string; nodeMirror: string; credentialMode: CredentialMode } {
     let installNetwork: InstallNetwork = current.installNetwork
     if (input.installNetwork !== undefined) {
       if (input.installNetwork !== 'tunnel' && input.installNetwork !== 'direct') {
@@ -629,6 +643,24 @@ export class RemoteWorkspaceService {
         npmRegistry = raw
       }
     }
+    let nodeMirror = current.nodeMirror
+    if (input.nodeMirror !== undefined) {
+      if (typeof input.nodeMirror !== 'string') throw new ServiceError('INVALID_NODE_MIRROR', t('error.nodeMirrorNotString'))
+      const raw = input.nodeMirror.trim()
+      if (raw === '') nodeMirror = ''
+      else {
+        let parsed: URL
+        try {
+          parsed = new URL(raw)
+        } catch {
+          throw new ServiceError('INVALID_NODE_MIRROR', t('error.nodeMirrorInvalidUrl'))
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new ServiceError('INVALID_NODE_MIRROR', t('error.nodeMirrorProtocol'))
+        }
+        nodeMirror = raw
+      }
+    }
     let credentialMode: CredentialMode = current.credentialMode
     if (input.credentialMode !== undefined) {
       if (
@@ -640,13 +672,13 @@ export class RemoteWorkspaceService {
       }
       credentialMode = input.credentialMode
     }
-    return { installNetwork, npmRegistry, credentialMode }
+    return { installNetwork, npmRegistry, nodeMirror, credentialMode }
   }
 
-  /** Per-machine npm network, registry mirror and model credential source configuration. */
+  /** Per-machine npm network, registry mirror, Node download source and model credential source configuration. */
   setMachineConfig(
     machineId: string,
-    input: { installNetwork?: unknown; npmRegistry?: unknown; credentialMode?: unknown },
+    input: { installNetwork?: unknown; npmRegistry?: unknown; nodeMirror?: unknown; credentialMode?: unknown },
     t: Translator,
   ): MachineInfo {
     this.resolveMachine(machineId, t)
@@ -655,6 +687,7 @@ export class RemoteWorkspaceService {
     configs[machineId] = {
       installNetwork: next.installNetwork,
       ...(next.npmRegistry === '' ? {} : { npmRegistry: next.npmRegistry }),
+      ...(next.nodeMirror === '' ? {} : { nodeMirror: next.nodeMirror }),
       credentialMode: next.credentialMode,
     }
     this.store.machineConfig.save(configs)
@@ -851,6 +884,7 @@ export class RemoteWorkspaceService {
       if (isWsl && (machineCfg.installNetwork === 'tunnel' || machineCfg.credentialMode === 'local-proxy')) {
         const relayNode = await ensureNode(transport, rpaths, probe, {
           localDownload: machineCfg.installNetwork === 'tunnel' || !probe.hasCurl,
+          ...(machineCfg.nodeMirror === '' ? {} : { nodeMirror: machineCfg.nodeMirror }),
           log: (line) => op?.log(line),
           logReuse: false,
           t,
@@ -878,6 +912,7 @@ export class RemoteWorkspaceService {
         op?.step(stepNetwork ?? '', 'done', t('network.direct'))
       }
       if (machineCfg.npmRegistry !== '') op?.log(t('connect.log.npmRegistry', { registry: machineCfg.npmRegistry }))
+      if (machineCfg.nodeMirror !== '') op?.log(t('connect.log.nodeMirror', { mirror: machineCfg.nodeMirror }))
 
       if (machineCfg.credentialMode === 'local-proxy') {
         op?.step(stepCredential ?? '', 'running')
@@ -911,6 +946,7 @@ export class RemoteWorkspaceService {
         t,
         ...(expectedProxyPort === undefined ? {} : { proxyUrl: `http://127.0.0.1:${expectedProxyPort}` }),
         ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
+        ...(machineCfg.nodeMirror === '' ? {} : { nodeMirror: machineCfg.nodeMirror }),
         log: (line) => op?.log(line),
       })
       await ensureProfile(transport, rpaths, runtime, (line) => op?.log(line), t)

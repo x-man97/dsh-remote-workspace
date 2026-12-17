@@ -5,6 +5,8 @@ import { createTranslator } from '../lib/host/i18n.js'
 import {
   buildSshStartScript,
   buildWslStartScript,
+  ensureNode,
+  nodeDownloadUrls,
   parseLaunchOutput,
   startRuntime,
   stopRuntime,
@@ -301,6 +303,55 @@ test('startRuntime (WSL) launch failure surfaces launcher stderr and removes the
   assert.match(cleanup.command, /rm -f '\/remote\/wsl\/run\/runtime-[0-9a-f-]{36}\.pid'/)
   assert.equal(lines.length, 0)
   assert.equal(transport.writes.length, 0)
+})
+
+test('nodeDownloadUrls keeps built-in sources by default and replaces them with a configured mirror', () => {
+  const file = 'node-v24.22.3-linux-x64.tar.xz'
+  assert.deepEqual(nodeDownloadUrls('24.22.3', file), [
+    `https://nodejs.org/dist/v24.22.3/${file}`,
+    `https://npmmirror.com/mirrors/node/v24.22.3/${file}`,
+  ])
+  assert.deepEqual(nodeDownloadUrls('24.22.3', file, 'https://mirror.example.com/node/'), [
+    `https://mirror.example.com/node/v24.22.3/${file}`,
+  ])
+  assert.deepEqual(nodeDownloadUrls('24.22.3', file, '  '), nodeDownloadUrls('24.22.3', file))
+})
+
+test('ensureNode downloads from the configured mirror instead of the built-in sources', async () => {
+  const probe = { os: 'Linux', arch: 'x64', hasCurl: true, hasTar: true }
+  const file = 'node-v24.22.3-linux-x64.tar.xz'
+  const archive = '/remote/root/runtime/.node-download.tar.xz'
+  const run = async (nodeMirror) => {
+    const transport = new FakeTransport('ssh')
+    transport.execHandler = async () => ({ code: 0, stdout: '', stderr: '', timedOut: false })
+    const { lines, log } = collectLogs()
+    const node = await ensureNode(transport, makePaths('/remote/root'), probe, {
+      log,
+      t: en,
+      ...(nodeMirror === undefined ? {} : { nodeMirror }),
+    })
+    assert.equal(node.nodeSource, 'managed')
+    assert.equal(transport.execCalls.length, 2)
+    return { script: transport.execCalls[1].command, lines }
+  }
+
+  const url1 = `https://nodejs.org/dist/v24.22.3/${file}`
+  const url2 = `https://npmmirror.com/mirrors/node/v24.22.3/${file}`
+  const builtin = await run(undefined)
+  assert.ok(
+    builtin.script.includes(
+      `if ! curl -fL --connect-timeout 15 --max-time 420 -o '${archive}' '${url1}'; ` +
+        `then curl -fL --connect-timeout 15 --max-time 420 -o '${archive}' '${url2}'; fi`,
+    ),
+  )
+  assert.ok(builtin.lines.some((line) => line.includes('source nodejs.org / npmmirror')))
+
+  const mirrored = await run('https://mirror.example.com/node/')
+  assert.ok(mirrored.script.includes(`curl -fL --connect-timeout 15 --max-time 420 -o '${archive}' 'https://mirror.example.com/node/v24.22.3/${file}'`))
+  assert.ok(!mirrored.script.includes('nodejs.org'))
+  assert.ok(!mirrored.script.includes('npmmirror.com'))
+  assert.ok(!mirrored.script.includes('if ! curl'))
+  assert.ok(mirrored.lines.some((line) => line.includes('source https://mirror.example.com/node/')))
 })
 
 test('stopRuntime kills the recorded PID and removes run/remote.json and pidfile', async () => {

@@ -140,12 +140,21 @@ export interface NodeRuntime {
 export interface EnsureNodeOptions {
   proxyUrl?: string
   npmRegistry?: string
+  /** Node download mirror base URL (layout `<base>/v<version>/<file>`); replaces the built-in sources. */
+  nodeMirror?: string
   log: (line: string) => void
   t: Translator
   /** Download the Node archive on the local machine and upload it instead of using curl on the remote. */
   localDownload?: boolean
   /** Set false to suppress "reuse Node" logs (early relay-node preparation for WSL). */
   logReuse?: boolean
+}
+
+/** Download candidates for the Node archive; a configured mirror replaces the built-in sources. */
+export function nodeDownloadUrls(version: string, file: string, mirror?: string): string[] {
+  const base = mirror?.trim() ?? ''
+  if (base !== '') return [`${base.replace(/\/+$/, '')}/v${version}/${file}`]
+  return [`https://nodejs.org/dist/v${version}/${file}`, `https://npmmirror.com/mirrors/node/v${version}/${file}`]
 }
 
 async function downloadArchiveLocally(url: string, dest: string, timeoutMs: number): Promise<void> {
@@ -207,9 +216,17 @@ export async function ensureNode(
     }
     const ext = os === 'darwin' ? 'tar.gz' : 'tar.xz'
     const file = `${nodeDirName}.${ext}`
-    const url1 = `https://nodejs.org/dist/v${REMOTE_NODE_VERSION}/${file}`
-    const url2 = `https://npmmirror.com/mirrors/node/v${REMOTE_NODE_VERSION}/${file}`
-    options.log(t('runtime.log.downloadNode', { version: REMOTE_NODE_VERSION, os: probe.os, arch: probe.arch, network: netLabel }))
+    const mirror = options.nodeMirror?.trim() ?? ''
+    const urls = nodeDownloadUrls(REMOTE_NODE_VERSION, file, mirror)
+    options.log(
+      t('runtime.log.downloadNode', {
+        version: REMOTE_NODE_VERSION,
+        os: probe.os,
+        arch: probe.arch,
+        network: netLabel,
+        source: mirror === '' ? t('runtime.source.default') : mirror,
+      }),
+    )
     const archive = posix.join(paths.runtimeDir, `.node-download.${ext}`)
     if (options.localDownload === true) {
       const tmpDir = mkdtempSync(join(tmpdir(), 'drw-node-'))
@@ -217,7 +234,7 @@ export async function ensureNode(
       try {
         let lastError: unknown
         let downloaded = false
-        for (const url of [url1, url2]) {
+        for (const url of urls) {
           try {
             await downloadArchiveLocally(url, localArchive, 420000)
             downloaded = true
@@ -249,11 +266,17 @@ export async function ensureNode(
       await transport.execChecked(script, { timeoutMs: 600000 })
       options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
     } else {
+      const attempts = urls.map(
+        (url) => `${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url)}`,
+      )
+      let downloadCmd = attempts[attempts.length - 1]!
+      for (let i = attempts.length - 2; i >= 0; i -= 1) {
+        downloadCmd = `if ! ${attempts[i]}; then ${downloadCmd}; fi`
+      }
       const script = [
         `mkdir -p ${shq(paths.runtimeDir)}`,
         `cd ${shq(paths.runtimeDir)}`,
-        `if ! ${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url1)}; then ` +
-          `${proxyPrefix}curl -fL --connect-timeout 15 --max-time 420 -o ${shq(archive)} ${shq(url2)}; fi`,
+        downloadCmd,
         `tar -xf ${shq(archive)} -C ${shq(paths.runtimeDir)}`,
         `rm -f ${shq(archive)}`,
         `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
@@ -276,7 +299,14 @@ export async function ensureRuntime(
   transport: RemoteTransport,
   paths: RemotePaths,
   probe: RemoteProbe,
-  options: { pnpmVersion: string; log: (line: string) => void; proxyUrl?: string; npmRegistry?: string; t: Translator },
+  options: {
+    pnpmVersion: string
+    log: (line: string) => void
+    proxyUrl?: string
+    npmRegistry?: string
+    nodeMirror?: string
+    t: Translator
+  },
 ): Promise<RemoteRuntime> {
   const { t } = options
   const proxyUrl = options.proxyUrl
@@ -304,6 +334,7 @@ export async function ensureRuntime(
   const node = await ensureNode(transport, paths, probe, {
     ...(proxyUrl === undefined ? {} : { proxyUrl }),
     ...(options.npmRegistry === undefined ? {} : { npmRegistry: options.npmRegistry }),
+    ...(options.nodeMirror === undefined ? {} : { nodeMirror: options.nodeMirror }),
     ...(transport.kind === 'wsl' && !probe.hasCurl ? { localDownload: true } : {}),
     log: options.log,
     t,

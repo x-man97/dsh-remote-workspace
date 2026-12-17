@@ -79,6 +79,9 @@ export const en: Record<keyof typeof zh, string> = {
   'network.tunnelShort': 'Tunnel',
   'network.registry': 'npm registry mirror (optional; leave empty for the official default)',
   'network.registryHint': 'Used for both runtime installation (npm install of DSH/pnpm) and plugin installation (pnpm via registry).',
+  'network.nodeMirror': 'Node download source (optional; leave empty for the built-in default)',
+  'network.nodeMirrorHint':
+    'Mirror base URL using the Node dist layout (<base>/v<version>/<file>), e.g. https://npmmirror.com/mirrors/node. When set, it replaces the built-in nodejs.org / npmmirror sources used to provision Node when the remote lacks a compatible one.',
 
   'workspaces.connectHint': 'Existing remote workspaces appear after connecting.',
   'workspaces.loadFailed': 'Failed to load remote workspaces: {message}',
@@ -105,6 +108,7 @@ export const en: Record<keyof typeof zh, string> = {
   'machine.identityFile': 'key {file}',
   'machine.npmNetwork': 'npm network: {mode}',
   'machine.npmRegistry': 'npm registry: {registry}',
+  'machine.nodeMirror': 'Node source: {mirror}',
   'machine.credentialMode': 'credentials: {mode}',
   'credential.short.remoteNative': 'remote managed',
   'credential.short.localEnv': 'local env',

@@ -23,6 +23,8 @@ export interface MachineConfig {
   installNetwork: InstallNetwork
   /** Optional npm registry mirror; empty means the default registry. */
   npmRegistry?: string
+  /** Optional Node.js download mirror base URL (layout `<base>/v<version>/<file>`); empty means the built-in sources. */
+  nodeMirror?: string
   credentialMode: CredentialMode
 }
 
@@ -50,6 +52,7 @@ export interface MachineInfo {
   localPort?: number
   installNetwork: InstallNetwork
   npmRegistry?: string
+  nodeMirror?: string
   credentialMode: CredentialMode
   /** Hidden from the host list; the host remains usable and can be shown again. */
   hidden?: boolean
@@ -73,6 +76,7 @@ export interface MachineAddInput extends MachineConnectionPatch {
   user: string
   installNetwork?: InstallNetwork
   npmRegistry?: string
+  nodeMirror?: string
   credentialMode?: CredentialMode
 }
 

@@ -295,7 +295,7 @@ stateDiagram-v2
 
 本地 DSH 运行在 Windows 时，把本机 WSL 分发版作为远端目标，**无需在 WSL 内配置 sshd**（对标 VS Code Remote-WSL）。
 
-- **发现**：`listWslDistros()` 在 `win32` 下执行 `wsl.exe --list --quiet`（带 5s 缓存；兼容 `WSL_UTF8=1` 的 UTF-8 输出与旧版 UTF-16LE 输出），每个分发版生成 `id=wsl:<distro>`、`source='wsl'` 的机器条目，UI 显示为 `WSL · <distro>`；非 Windows 环境不出现。每台 WSL 机器与 SSH 主机共用同一套 `machine-config`（npm 网络配置、镜像源、凭据来源）。
+- **发现**：`listWslDistros()` 在 `win32` 下执行 `wsl.exe --list --quiet`（带 5s 缓存；兼容 `WSL_UTF8=1` 的 UTF-8 输出与旧版 UTF-16LE 输出），每个分发版生成 `id=wsl:<distro>`、`source='wsl'` 的机器条目，UI 显示为 `WSL · <distro>`；非 Windows 环境不出现。每台 WSL 机器与 SSH 主机共用同一套 `machine-config`（npm 网络配置、镜像源、Node 下载源、凭据来源）。
 - **传输抽象**：`src/host/transport.ts` 定义统一的 `RemoteTransport`（`exec` / `execChecked` / `sftp` / `forwardOut` / `forwardIn` / `unforwardIn` / `end`）；`SshTransport` 与 `WslTransport` 各自实现，运行时/同步/插件/隧道代码不再区分 SSH 与 WSL。
 - **执行与文件**：`WslTransport` 通过 `spawn('wsl.exe', ['-d', distro, '--', 'sh', '-s'])` 把脚本从 stdin 喂给分发版内 `sh`，stdout/stderr 按上限截断并做 UTF-16/UTF-8 自动解码；`WslFs` 用 `base64`/`stat`/`mv`/`rm` 等 shell 命令实现与 SFTP 同形的文件接口（`readFile`/`writeFile`/`putFile`/`stat`/`readdir`/`mkdir`/`unlink`/`rename`/`chmod`）。托管根仍是分发版内 `~/.dsh-remote-workspace/`。
 - **探测细节**：`probeRemote` 在查找 node/npm/curl 前过滤 `/mnt/<盘符>` 的 Windows PATH 条目，避免 WSL 的 `appendWindowsPath` 让探测误选 Windows `.exe`（例如 Windows 的 node 或 curl.exe）。WSL1/WSL2 均按 Linux 处理（如可用，推荐 WSL2）。
@@ -305,7 +305,7 @@ stateDiagram-v2
   2. Windows 侧经同一 WSL localhost 转发连入该端口并完成 token 握手（`DRW_RELAY_CTRL`/`DRW_RELAY_OK`）；
   3. helper 用 9 字节帧头（type=OPEN/DATA/CLOSE + u32 channelId + u32 length）在单条控制连接上复用多个远端本地连接，Windows 侧 `RelayController` 还原为 `MuxChannel`（Duplex + `close()`）交给现有 `ReverseForward`/`RemoteProxyTunnel`。
   因此「隧道到本地网络」与 `local-proxy` 凭据模式在 WSL 下无需额外防火墙放行或端口代理，远端环境变量仍指向 `127.0.0.1:<port>`。
-- **中继 Node 引导**：连接流程先取 `$HOME`、做平台探测；若 WSL 机器启用了 tunnel 或 `local-proxy`，在建立反向隧道前调用 `ensureNode` 准备中继用 Node（不打印复用日志）：已有兼容系统 Node → 复用；tunnel 模式下缺失时由本地（Windows）下载 Node 压缩包经 `putFile` 上传解压（此时远端尚无 Node/反向隧道），其余情况仍走远端 curl。随后 `ensureRuntime` 复用同一 Node 安装 DSH/pnpm。`configureRelay` 将 Node 路径与脚本路径交给传输层。
+- **中继 Node 引导**：连接流程先取 `$HOME`、做平台探测；若 WSL 机器启用了 tunnel 或 `local-proxy`，在建立反向隧道前调用 `ensureNode` 准备中继用 Node（不打印复用日志）：已有兼容系统 Node → 复用；tunnel 模式下缺失时由本地（Windows）下载 Node 压缩包经 `putFile` 上传解压（此时远端尚无 Node/反向隧道），其余情况仍走远端 curl；下载源按主机配置的 `nodeMirror` 优先（见 7.2）。随后 `ensureRuntime` 复用同一 Node 安装 DSH/pnpm。`configureRelay` 将 Node 路径与脚本路径交给传输层。
 - **不变部分**：profile 初始化、启动/停止/复用判定、run 文件、插件 npm 安装、配置/数据同步、备份与 i18n 全部复用既有实现；`MachineInfo.source` 增加 `'wsl'`（WSL 条目不可在 UI 删除，随 `wsl.exe` 列表变化）。
 
 ## 5. 隧道与本地渲染
@@ -466,7 +466,7 @@ flowchart TD
 
 ### 6.5 设置页（本地 DSH 设置 → 远程工作区）
 
-通过 `settings.section`（及 `settings.section.icon`）注册独立设置页。所有配置项保存在本地 profile `cordis.patch.yml` 中本插件的条目 `config`（即插件的 Cordis `Config` schema），可随本地 DSH 自身的设置导入导出一起带走；主机级配置（npm 网络配置、npm 镜像源、模型凭据来源）放在各主机「配置...」弹窗中统一配置，保存在本地插件数据 `machine-config.json`。
+通过 `settings.section`（及 `settings.section.icon`）注册独立设置页。所有配置项保存在本地 profile `cordis.patch.yml` 中本插件的条目 `config`（即插件的 Cordis `Config` schema），可随本地 DSH 自身的设置导入导出一起带走；主机级配置（npm 网络配置、npm 镜像源、Node 下载源、模型凭据来源）放在各主机「配置...」弹窗中统一配置，保存在本地插件数据 `machine-config.json`。
 
 | 分组 | 选项 | 取值 / 默认 |
 |---|---|---|
@@ -526,6 +526,7 @@ flowchart TD
 
 - 切换网络模式后，下次连接时因运行实例记录的 `proxyPort` 与期望不一致，会自动停止并按新模式重启远端运行时。
 - **npm 镜像源**（同一主机配置 `npmRegistry`，可选，须为 http(s) URL，留空用官方默认）：运行时安装阶段以 `npm_config_registry` 环境变量 + `--registry` 参数传给 npm；远端 DSH 启动时注入 `npm_config_registry` 环境变量，插件安装（pnpm inspect/install）继承该变量走同一镜像源；运行实例 `run.json` 记录 `npmRegistry`，与主机配置不一致时下次连接自动重启远端运行时。
+- **Node 下载源**（同一主机配置 `nodeMirror`，可选，须为 http(s) URL，留空用内置源）：镜像基地址，保持 Node dist 目录结构 `<base>/v<version>/<file>`（如 `https://npmmirror.com/mirrors/node`）；`ensureNode` 按 `nodeDownloadUrls()` 生成候选 URL，配置 `nodeMirror` 后仅使用该镜像（替代内置的 `nodejs.org/dist` 与 `npmmirror.com/mirrors/node` 两级回退）；远端 curl 与隧道/WSL 的本地下载上传两条路径共用同一候选列表，连接日志打印生效的下载源。该配置只影响 Node 补齐下载，不参与运行实例复用判定。
 - 连接流程：SSH → 准备 npm 网络配置（直装或反向隧道）→ 准备远端运行时（确保 Node；通过选定网络方式下载 Node、npm 安装 DSH+pnpm；初始化托管 profile）→ 启动远端 DSH（注入代理环境）→ 本地隧道与认证。
 - 远端 `inspect` 预检失败（`not-a-bundle`、`not-found`、`network` 等）在执行阶段报出；构建脚本审批与 `restart-required` 处理不变。
 
@@ -780,7 +781,7 @@ Plan {
 | `known-hosts.json` | SSH 主机密钥固定记录（host:port → 公钥指纹） |
 | `logs/` | 本地日志（已脱敏） |
 
-- 插件设置（默认同步/冲突策略、批量默认模式、运行时与数据选项，见 6.5）保存在本地 profile `cordis.patch.yml` 中 `dsh-remote-workspace` 条目的 `config`（Cordis `Config` schema），不放在数据目录；主机级配置（npm 网络配置、npm 镜像源、模型凭据来源）保存在数据目录 `machine-config.json`。
+- 插件设置（默认同步/冲突策略、批量默认模式、运行时与数据选项，见 6.5）保存在本地 profile `cordis.patch.yml` 中 `dsh-remote-workspace` 条目的 `config`（Cordis `Config` schema），不放在数据目录；主机级配置（npm 网络配置、npm 镜像源、Node 下载源、模型凭据来源）保存在数据目录 `machine-config.json`。
 - 敏感信息不落盘（除用户显式保存的 SSH 密码外）：SSH 密码保存在本地插件数据 `machine-secrets.json`（`0600`），只写不回显，API 只返回 `hasPassword`；`~/.ssh/config` 主机的连接字段编辑保存为本地 `host-overrides.json` 覆盖，不改写 ssh 配置文件；远端 token 按需缓存在受保护文件（`0600`）或每次重连从远端 `run` 文件读取；`local-proxy` 占位 token 与反向端口在远端 `run/`（`0600`）。
 
 ### 10.2 本地 HTTP API（`/api/dsh-remote-workspace/*`，同源已鉴权）

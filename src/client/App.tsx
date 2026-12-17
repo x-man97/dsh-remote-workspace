@@ -80,6 +80,7 @@ export function App(): ReactElement {
       patch: {
         installNetwork: 'tunnel' | 'direct'
         npmRegistry?: string
+        nodeMirror?: string
         credentialMode: CredentialMode
         connection?: MachineConnectionPatch
       },
@@ -88,6 +89,7 @@ export function App(): ReactElement {
         machineId,
         installNetwork: patch.installNetwork,
         ...(patch.npmRegistry === undefined ? {} : { npmRegistry: patch.npmRegistry }),
+        ...(patch.nodeMirror === undefined ? {} : { nodeMirror: patch.nodeMirror }),
         credentialMode: patch.credentialMode,
       })
       if (patch.connection !== undefined) {

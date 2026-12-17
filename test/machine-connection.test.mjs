@@ -79,6 +79,58 @@ test('addManualMachine accepts password, npm network config and credential mode 
   }
 })
 
+test('per-machine node download mirror is validated, persisted and clearable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-conn-mirror-'))
+  const t = createTranslator('en')
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    const service = serviceFor(root)
+    const created = service.addManualMachine(
+      {
+        host: '10.0.0.8',
+        port: 22,
+        user: 'carol',
+        nodeMirror: 'https://mirror.example.com/node/',
+      },
+      t,
+    )
+    assert.equal(created.nodeMirror, 'https://mirror.example.com/node/')
+
+    const before = service.listMachines().length
+    assert.throws(
+      () => service.addManualMachine({ host: '10.0.0.9', port: 22, user: 'dave', nodeMirror: 'not a url' }, t),
+      /Node download source/,
+    )
+    assert.throws(
+      () =>
+        service.addManualMachine(
+          { host: '10.0.0.9', port: 22, user: 'dave', nodeMirror: 'ftp://mirror.example.com/dist' },
+          t,
+        ),
+      /http\(s\)/,
+    )
+    assert.equal(service.listMachines().length, before, 'invalid mirror input must not create a machine')
+
+    const updated = service.setMachineConfig(created.id, { nodeMirror: 'https://mirror2.example.com/dist' }, t)
+    assert.equal(updated.nodeMirror, 'https://mirror2.example.com/dist')
+    const reloaded = serviceFor(root)
+    assert.equal(
+      reloaded.listMachines().find((item) => item.id === created.id)?.nodeMirror,
+      'https://mirror2.example.com/dist',
+    )
+
+    const cleared = reloaded.setMachineConfig(created.id, { nodeMirror: '' }, t)
+    assert.equal(cleared.nodeMirror, undefined)
+    const configs = JSON.parse(
+      await readFile(join(root, 'profile', 'data', 'dsh-remote-workspace', 'machine-config.json'), 'utf8'),
+    )
+    assert.equal(configs[created.id].nodeMirror, undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('updateMachineConnection edits manual host fields and write-only password', async () => {
   const root = await mkdtemp(join(tmpdir(), 'drw-conn-edit-'))
   const t = createTranslator('en')
