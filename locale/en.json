@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Remote Workspace",
+    "description": "Remote workspaces for DeepSeek Harness: remote DSH runtime, local rendering, remote plugin management and config/data sync."
+  }
+}

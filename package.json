@@ -2,16 +2,20 @@
   "name": "@x-man007/dsh-remote-workspace",
   "version": "0.1.0",
   "description": "Remote workspaces for DeepSeek Harness: remote DSH server, local rendering, remote plugin management and config/data sync.",
+  "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "locale",
+    "icon.svg",
     "dsh.plugin.json",
     "cordis.patch.yml",
     "README.md"
