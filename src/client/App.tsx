@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 
-import type { MachineStateView } from '../shared/types'
+import type { CredentialMode, MachineStateView } from '../shared/types'
 import { apiGet, apiPost } from './api'
 import { useI18n } from './i18n'
 import { LogsView } from './LogsView'
@@ -74,9 +74,12 @@ export function App(): ReactElement {
     [view?.settings.windowMode],
   )
 
-  const onSaveMachineNetwork = useCallback(
-    async (machineId: string, patch: { installNetwork: 'tunnel' | 'direct'; npmRegistry?: string }) => {
-      await apiPost('/machines/network', { machineId, ...patch })
+  const onSaveMachineConfig = useCallback(
+    async (
+      machineId: string,
+      patch: { installNetwork: 'tunnel' | 'direct'; npmRegistry?: string; credentialMode: CredentialMode },
+    ) => {
+      await apiPost('/machines/config', { machineId, ...patch })
       await refresh()
     },
     [refresh],
@@ -196,7 +199,7 @@ export function App(): ReactElement {
             await apiPost('/machines/remove', { id: machineId })
             await refresh()
           }}
-          onSaveMachineNetwork={onSaveMachineNetwork}
+          onSaveMachineConfig={onSaveMachineConfig}
           overlayMachineIds={shell.tabs.map((item) => item.machineId)}
           externalUrls={shell.externalUrls}
           onToast={shellToast}

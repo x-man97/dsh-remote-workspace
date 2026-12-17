@@ -5,7 +5,6 @@ export type WindowMode = 'auto' | 'overlay' | 'external-browser'
 export type InstallNetwork = 'tunnel' | 'direct'
 
 export interface Settings {
-  credentialMode: CredentialMode
   defaultSyncConfig: boolean
   defaultSyncData: boolean
   defaultConflictPolicy: ConflictPolicy
@@ -16,11 +15,12 @@ export interface Settings {
   dshVersionOverride: string
 }
 
-/** Per-machine install network options (runtime install + plugin install). */
-export interface MachineNetworkConfig {
+/** Per-machine configuration (npm install network + model credential source). */
+export interface MachineConfig {
   installNetwork: InstallNetwork
   /** Optional npm registry mirror; empty means the default registry. */
   npmRegistry?: string
+  credentialMode: CredentialMode
 }
 
 export interface ManualMachine {
@@ -45,6 +45,7 @@ export interface MachineInfo {
   localPort?: number
   installNetwork: InstallNetwork
   npmRegistry?: string
+  credentialMode: CredentialMode
 }
 
 export interface RemoteWorkspaceInfo {
@@ -53,6 +54,14 @@ export interface RemoteWorkspaceInfo {
   path: string
   sessionCount: number
   updatedAt?: string
+}
+
+/** Availability of a local API-key credential for local-env / local-proxy modes (never echoes secrets). */
+export interface CredentialStatus {
+  provider: string
+  available: boolean
+  kind?: 'api-key'
+  source?: string
 }
 
 export type MachineState =

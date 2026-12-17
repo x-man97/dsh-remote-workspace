@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 
-import type { Settings } from '../../shared/types.js'
+import type { CredentialMode, Settings } from '../../shared/types.js'
 import { REMOTE_NODE_VERSION } from '../../shared/types.js'
 import type { Translator } from '../i18n.js'
 import type { SshTransport } from '../ssh/transport.js'
@@ -295,6 +295,12 @@ export interface RunInfo {
   proxyPort?: number
   /** npm registry mirror injected via npm_config_registry for runtime and plugin installs. */
   npmRegistry?: string
+  /** Credential mode the runtime was started with. */
+  credentialMode?: string
+  /** Remote reverse port of the local credential proxy (local-proxy mode). */
+  credentialProxyPort?: number
+  /** Placeholder credential injected into the remote runtime in local-proxy mode. */
+  credentialPlaceholderToken?: string
 }
 
 export async function readRunInfo(transport: SshTransport, paths: RemotePaths): Promise<RunInfo | undefined> {
@@ -323,6 +329,15 @@ export async function readRunInfo(transport: SshTransport, paths: RemotePaths): 
       startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : '',
       ...(typeof parsed.proxyPort === 'number' && parsed.proxyPort > 0 ? { proxyPort: parsed.proxyPort } : {}),
       ...(typeof parsed.npmRegistry === 'string' && parsed.npmRegistry !== '' ? { npmRegistry: parsed.npmRegistry } : {}),
+      ...(typeof parsed.credentialMode === 'string' && parsed.credentialMode !== ''
+        ? { credentialMode: parsed.credentialMode }
+        : {}),
+      ...(typeof parsed.credentialProxyPort === 'number' && parsed.credentialProxyPort > 0
+        ? { credentialProxyPort: parsed.credentialProxyPort }
+        : {}),
+      ...(typeof parsed.credentialPlaceholderToken === 'string' && parsed.credentialPlaceholderToken !== ''
+        ? { credentialPlaceholderToken: parsed.credentialPlaceholderToken }
+        : {}),
     }
   } catch {
     return undefined
@@ -349,6 +364,9 @@ export async function startRuntime(
     startupTimeoutMs?: number
     proxyPort?: number
     npmRegistry?: string
+    credentialMode?: CredentialMode
+    credentialProxyPort?: number
+    credentialPlaceholderToken?: string
     t: Translator
   },
 ): Promise<RunInfo> {
@@ -424,6 +442,13 @@ export async function startRuntime(
     startedAt: new Date().toISOString(),
     ...(options.proxyPort !== undefined && options.proxyPort > 0 ? { proxyPort: options.proxyPort } : {}),
     ...(options.npmRegistry !== undefined && options.npmRegistry !== '' ? { npmRegistry: options.npmRegistry } : {}),
+    ...(options.credentialMode !== undefined ? { credentialMode: options.credentialMode } : {}),
+    ...(options.credentialProxyPort !== undefined && options.credentialProxyPort > 0
+      ? { credentialProxyPort: options.credentialProxyPort }
+      : {}),
+    ...(options.credentialPlaceholderToken !== undefined && options.credentialPlaceholderToken !== ''
+      ? { credentialPlaceholderToken: options.credentialPlaceholderToken }
+      : {}),
   }
   const serialized = JSON.stringify(info)
   await sftp.writeFile(paths.runFile, `${serialized}\n`, 0o600)

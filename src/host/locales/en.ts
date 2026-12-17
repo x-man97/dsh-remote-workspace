@@ -21,6 +21,7 @@ export const en: Record<keyof typeof zh, string> = {
   'error.registryNotString': 'npm registry must be a string',
   'error.registryInvalidUrl': 'npm registry must be a valid http(s) URL',
   'error.registryProtocol': 'npm registry only supports http(s) URLs',
+  'error.invalidCredentialMode': 'Credential source must be remote-native, local-env, or local-proxy',
   'error.notConnected': 'The machine is not connected; click "Connect" first',
   'error.remoteHome': 'Cannot determine the remote home directory: {output}',
   'error.portInUseReleased': 'Local port 127.0.0.1:{port} is already in use; it was released and will be reassigned on retry',
@@ -34,6 +35,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   'connect.step.ssh': 'Connect SSH',
   'connect.step.network': 'Prepare npm network config',
+  'connect.step.credential': 'Prepare credential proxy',
   'connect.step.provision': 'Prepare remote runtime (isolated managed root)',
   'connect.step.start': 'Start remote DSH',
   'connect.step.tunnel': 'Open local tunnel and authenticate',
@@ -43,6 +45,10 @@ export const en: Record<keyof typeof zh, string> = {
   'connect.detail.networkTunnel': 'SSH reverse tunnel · remote proxy port {port}',
   'connect.log.networkDirect': 'npm network: direct on remote (runtime and plugin installs access the internet directly)',
   'connect.log.npmRegistry': 'npm registry mirror: {registry}',
+  'connect.log.credentialSource': 'Local DeepSeek credential source: {source}',
+  'connect.log.credentialProxy':
+    'Credential proxy: SSH reverse tunnel (remote 127.0.0.1:{port}) → local proxy; the remote only receives a placeholder credential and a baseURL redirect, and the real key never leaves this machine',
+  'connect.detail.credentialProxy': 'SSH reverse tunnel · remote port {port}',
   'connect.log.envWithNode': 'Remote environment: {os}/{arch}, Node {version}',
   'connect.log.envNoNode': 'Remote environment: {os}/{arch} (no Node)',
   'connect.detail.provision': 'DSH {version} · {node}',
@@ -52,6 +58,7 @@ export const en: Record<keyof typeof zh, string> = {
   'connect.log.reuseInstance': 'Reusing running remote instance (pid={pid}, remote port {port})',
   'connect.log.configMismatch': 'Running remote instance differs from current config ({reason}); stopping first…',
   'connect.reason.networkChanged': 'npm network or registry changed',
+  'connect.reason.credentialChanged': 'credential mode changed',
   'connect.reason.runtimeChanged': 'runtime configuration changed',
   'connect.detail.started': 'pid={pid} · remote port {port}',
   'connect.detail.tunnel': '127.0.0.1:{local} → remote {remote}',
@@ -151,6 +158,20 @@ export const en: Record<keyof typeof zh, string> = {
   'tunnel.error.startFailed': 'Failed to start local tunnel: {message}',
   'proxy.error.startFailed': 'Failed to start local proxy: {message}',
   'proxyTunnel.error.failed': 'Cannot establish SSH reverse tunnel to the local network: {message}',
+
+  'credential.error.missingLocal':
+    'No usable DeepSeek API key found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs, or $DSH_HOME/.env); account sign-in is not supported for credential config — configure an API key or switch credential source',
+  'credential.error.proxyNotReady': 'The credential proxy is not ready; cannot restart the remote runtime in local-proxy mode',
+  'credential.source.credentials-file': '.credentials.yaml',
+  'credential.source.env': 'DEEPSEEK_API_KEY environment variable',
+  'credential.source.dotenv': '$DSH_HOME/.env',
+  'credentialProxy.error.startFailed': 'Failed to start local credential proxy: {message}',
+  'credentialProxy.error.unknownPath': 'Unknown proxy path: {path}',
+  'credentialProxy.error.upstreamUrl': 'Cannot resolve upstream URL: {url}',
+  'credentialProxy.error.noCredential':
+    'No usable DeepSeek API key found on this machine (DEEPSEEK_API_KEY env, local .credentials.yaml refs, or $DSH_HOME/.env); DeepSeek account sign-in is not supported',
+  'credentialProxy.error.upstreamFailed': 'Credential proxy upstream request failed: {message}',
+  'credentialProxy.error.reverseFailed': 'Cannot establish the SSH reverse forward for the credential proxy: {message}',
 
   'config.error.remoteParse': 'Failed to parse remote profile patch: {message}',
   'config.log.keepRemote': 'Config: {count} entries for {name} already exist on the remote; keeping remote by policy',

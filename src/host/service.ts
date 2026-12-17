@@ -1,16 +1,19 @@
 import { basename, join } from 'node:path'
 import { posix } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import type {
   ApplyRequest,
   ConflictPolicy,
+  CredentialMode,
+  CredentialStatus,
   InstallNetwork,
   LocalBundleInfo,
   MachineInfo,
   MachineState,
   MachineStateView,
   MachineStatus,
+  MachineConfig,
   ManualMachine,
   OpenWindowResult,
   OperationSnapshot,
@@ -23,8 +26,14 @@ import type {
   Settings,
   RemoteWorkspaceInfo,
 } from '../shared/types.js'
+import {
+  resolveLocalDeepSeekCredential,
+  resolveLocalDeepSeekUpstream,
+  type DeepSeekCredentialSource,
+} from './credential/local-credentials.js'
+import { credentialProxyBaseUrl, LocalCredentialProxy } from './credential/proxy.js'
 import { ServiceError } from './errors.js'
-import type { HostLocale, Translator } from './i18n.js'
+import type { HostLocale, HostMessageKey, Translator } from './i18n.js'
 import { OperationManager, type OperationHandle } from './operations.js'
 import type { HostPaths } from './paths.js'
 import { resolveHostPaths } from './paths.js'
@@ -51,13 +60,16 @@ import { collectDataPlan, packageDataRoots, syncDataToRemote } from './sync/data
 import { readLocalPatchEntries, syncConfigToRemote } from './sync/config.js'
 import { allocateLocalPort, Tunnel } from './tunnel/forward.js'
 import { RemoteProxyTunnel } from './tunnel/proxy-tunnel.js'
+import { ReverseForward } from './tunnel/reverse.js'
 import { errorMessage, randomId, shq } from './util.js'
 
 interface MachineSession {
   status: MachineStatus
   transport?: SshTransport
   proxyTunnel?: RemoteProxyTunnel
-  installConfig?: { installNetwork: InstallNetwork; npmRegistry: string }
+  credentialProxy?: LocalCredentialProxy
+  credentialForward?: ReverseForward
+  installConfig?: { installNetwork: InstallNetwork; npmRegistry: string; credentialMode: CredentialMode }
   tunnel?: Tunnel
   runtime?: RemoteRuntime
   paths?: RemotePaths
@@ -78,6 +90,17 @@ const LOCAL_ENV_KEYS = [
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_BASE_URL',
 ]
+
+const CREDENTIAL_SOURCE_KEYS: Record<DeepSeekCredentialSource, HostMessageKey> = {
+  'credentials-file': 'credential.source.credentials-file',
+  env: 'credential.source.env',
+  dotenv: 'credential.source.dotenv',
+}
+
+/** Deterministic per-machine placeholder credential; never a real secret. */
+function credentialPlaceholderToken(machineId: string): string {
+  return `drw-placeholder-${createHash('sha256').update(machineId).digest('hex').slice(0, 24)}`
+}
 
 function now(): number {
   return Date.now()
@@ -109,16 +132,34 @@ export class RemoteWorkspaceService {
     return next
   }
 
+  getCredentialStatus(t: Translator): CredentialStatus {
+    const credential = resolveLocalDeepSeekCredential(this.paths.localHome)
+    if (credential === undefined) return { provider: 'DeepSeek', available: false }
+    return {
+      provider: 'DeepSeek',
+      available: true,
+      kind: credential.kind,
+      source: t(CREDENTIAL_SOURCE_KEYS[credential.source]),
+    }
+  }
+
   // ── machines & workspaces ──────────────────────────────────────────────
 
   listMachines(): MachineInfo[] {
     const ports = this.store.ports.load()
     const configs = this.store.machineConfig.load()
-    const netOf = (id: string): { installNetwork: InstallNetwork; npmRegistry?: string } => {
+    const configOf = (id: string): MachineConfig => {
       const record = configs[id]
+      const credentialMode: CredentialMode =
+        record?.credentialMode === 'local-env' ||
+        record?.credentialMode === 'local-proxy' ||
+        record?.credentialMode === 'remote-native'
+          ? record.credentialMode
+          : 'remote-native'
       return {
         installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
         ...(typeof record?.npmRegistry === 'string' && record.npmRegistry !== '' ? { npmRegistry: record.npmRegistry } : {}),
+        credentialMode,
       }
     }
     const result: MachineInfo[] = []
@@ -133,7 +174,7 @@ export class RemoteWorkspaceService {
         ...(host.identityFile === undefined ? {} : { identityFile: host.identityFile }),
         source: 'ssh-config',
         ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
-        ...netOf(id),
+        ...configOf(id),
       })
     }
     for (const machine of this.store.machines.load()) {
@@ -146,7 +187,7 @@ export class RemoteWorkspaceService {
         ...(machine.identityFile === undefined ? {} : { identityFile: machine.identityFile }),
         source: 'manual',
         ...(machine.localPort === undefined ? {} : { localPort: machine.localPort }),
-        ...netOf(machine.id),
+        ...configOf(machine.id),
       })
     }
     return result
@@ -288,14 +329,32 @@ export class RemoteWorkspaceService {
 
   // ── connection lifecycle ───────────────────────────────────────────────
 
-  private credentialEnv(settings: Settings): Record<string, string> {
-    if (settings.credentialMode !== 'local-env') return {}
+  private credentialEnv(mode: CredentialMode): Record<string, string> {
+    if (mode !== 'local-env') return {}
     const env: Record<string, string> = {}
     for (const key of LOCAL_ENV_KEYS) {
+      if (key === 'DEEPSEEK_API_KEY' || key === 'DEEPSEEK_BASE_URL') continue
       const value = process.env[key]
       if (typeof value === 'string' && value !== '') env[key] = value
     }
+    const deepseek = resolveLocalDeepSeekCredential(this.paths.localHome)
+    if (deepseek?.kind === 'api-key') {
+      const key = deepseek.headers['x-api-key']
+      if (key !== undefined && key !== '') env.DEEPSEEK_API_KEY = key
+    }
+    env.DEEPSEEK_BASE_URL = resolveLocalDeepSeekUpstream(this.paths.localHome)
     return env
+  }
+
+  private getPreferredCredentialPort(machineId: string): number {
+    return this.store.credentialPorts.load()[machineId] ?? 0
+  }
+
+  private savePreferredCredentialPort(machineId: string, port: number): void {
+    const ports = this.store.credentialPorts.load()
+    if (ports[machineId] === port) return
+    ports[machineId] = port
+    this.store.credentialPorts.save(ports)
   }
 
   private getPreferredProxyPort(machineId: string): number {
@@ -328,16 +387,31 @@ export class RemoteWorkspaceService {
     return network === 'direct' ? t('network.direct') : t('network.tunnel')
   }
 
-  private machineConfigFor(machineId: string): { installNetwork: InstallNetwork; npmRegistry: string } {
+  private machineConfigFor(machineId: string): {
+    installNetwork: InstallNetwork
+    npmRegistry: string
+    credentialMode: CredentialMode
+  } {
     const record = this.store.machineConfig.load()[machineId]
+    const credentialMode: CredentialMode =
+      record?.credentialMode === 'local-env' ||
+      record?.credentialMode === 'local-proxy' ||
+      record?.credentialMode === 'remote-native'
+        ? record.credentialMode
+        : 'remote-native'
     return {
       installNetwork: record?.installNetwork === 'tunnel' ? 'tunnel' : 'direct',
       npmRegistry: typeof record?.npmRegistry === 'string' ? record.npmRegistry : '',
+      credentialMode,
     }
   }
 
-  /** Per-machine install network + npm registry mirror configuration. */
-  setMachineConfig(machineId: string, input: { installNetwork?: unknown; npmRegistry?: unknown }, t: Translator): MachineInfo {
+  /** Per-machine npm network, registry mirror and model credential source configuration. */
+  setMachineConfig(
+    machineId: string,
+    input: { installNetwork?: unknown; npmRegistry?: unknown; credentialMode?: unknown },
+    t: Translator,
+  ): MachineInfo {
     this.resolveMachine(machineId, t)
     const current = this.machineConfigFor(machineId)
     let installNetwork: InstallNetwork = current.installNetwork
@@ -365,19 +439,41 @@ export class RemoteWorkspaceService {
         npmRegistry = raw
       }
     }
+    let credentialMode: CredentialMode = current.credentialMode
+    if (input.credentialMode !== undefined) {
+      if (
+        input.credentialMode !== 'remote-native' &&
+        input.credentialMode !== 'local-env' &&
+        input.credentialMode !== 'local-proxy'
+      ) {
+        throw new ServiceError('INVALID_CREDENTIAL_MODE', t('error.invalidCredentialMode'))
+      }
+      credentialMode = input.credentialMode
+    }
     const configs = this.store.machineConfig.load()
-    configs[machineId] = { installNetwork, ...(npmRegistry === '' ? {} : { npmRegistry }) }
+    configs[machineId] = {
+      installNetwork,
+      ...(npmRegistry === '' ? {} : { npmRegistry }),
+      credentialMode,
+    }
     this.store.machineConfig.save(configs)
     return this.resolveMachine(machineId, t)
   }
 
   private installEnv(
-    settings: Settings,
+    mode: CredentialMode,
     cfg: { installNetwork: InstallNetwork; npmRegistry: string },
     proxyPort: number | undefined,
+    credentialProxy?: { remotePort: number; placeholderToken: string },
   ): Record<string, string> {
     return {
-      ...this.credentialEnv(settings),
+      ...this.credentialEnv(mode),
+      ...(credentialProxy === undefined
+        ? {}
+        : {
+            DEEPSEEK_API_KEY: credentialProxy.placeholderToken,
+            DEEPSEEK_BASE_URL: credentialProxyBaseUrl(credentialProxy.remotePort),
+          }),
       ...(proxyPort === undefined ? {} : this.proxyEnv(proxyPort)),
       ...(cfg.npmRegistry === '' ? {} : { npm_config_registry: cfg.npmRegistry }),
     }
@@ -459,13 +555,19 @@ export class RemoteWorkspaceService {
     }
     this.sessions.set(machineId, session)
 
+    const settings = this.getSettings()
+    const machineCfg = this.machineConfigFor(machineId)
     const stepSsh = op?.addStep(t('connect.step.ssh'))
     const stepNetwork = op?.addStep(t('connect.step.network'))
+    const stepCredential =
+      machineCfg.credentialMode === 'local-proxy' ? op?.addStep(t('connect.step.credential')) : undefined
     const stepProvision = op?.addStep(t('connect.step.provision'))
     const stepStart = op?.addStep(t('connect.step.start'))
     const stepTunnel = op?.addStep(t('connect.step.tunnel'))
     let tunnel: Tunnel | undefined
     let transport: SshTransport | undefined
+    let credentialProxy: LocalCredentialProxy | undefined
+    let credentialForward: ReverseForward | undefined
     try {
       op?.step(stepSsh ?? '', 'running')
       transport = await this.connectTransport(machine, t)
@@ -475,8 +577,6 @@ export class RemoteWorkspaceService {
 
       // Install network path applies to both runtime provisioning (Node download + DSH npm install)
       // and remote plugin installation (pnpm through the remote DSH process environment).
-      const settings = this.getSettings()
-      const machineCfg = this.machineConfigFor(machineId)
       session.installConfig = machineCfg
       let expectedProxyPort: number | undefined
       op?.step(stepNetwork ?? '', 'running')
@@ -492,6 +592,26 @@ export class RemoteWorkspaceService {
         op?.step(stepNetwork ?? '', 'done', t('network.direct'))
       }
       if (machineCfg.npmRegistry !== '') op?.log(t('connect.log.npmRegistry', { registry: machineCfg.npmRegistry }))
+
+      if (machineCfg.credentialMode === 'local-proxy') {
+        op?.step(stepCredential ?? '', 'running')
+        const resolved = resolveLocalDeepSeekCredential(this.paths.localHome)
+        if (resolved === undefined) throw new ServiceError('NO_LOCAL_CREDENTIAL', t('credential.error.missingLocal'))
+        credentialProxy = new LocalCredentialProxy(this.paths.localHome, t)
+        await credentialProxy.start()
+        credentialForward = new ReverseForward(transport, this.getPreferredCredentialPort(machineId), t)
+        const remoteCredentialPort = await credentialForward.start(credentialProxy.port)
+        this.savePreferredCredentialPort(machineId, remoteCredentialPort)
+        session.credentialProxy = credentialProxy
+        session.credentialForward = credentialForward
+        op?.log(t('connect.log.credentialSource', { source: t(CREDENTIAL_SOURCE_KEYS[resolved.source]) }))
+        op?.log(t('connect.log.credentialProxy', { port: remoteCredentialPort }))
+        op?.step(
+          stepCredential ?? '',
+          'done',
+          t('connect.detail.credentialProxy', { port: remoteCredentialPort }),
+        )
+      }
 
       op?.step(stepProvision ?? '', 'running')
       this.setStatus(session, 'provisioning')
@@ -539,15 +659,22 @@ export class RemoteWorkspaceService {
         const sameProxy = (run.proxyPort ?? undefined) === expectedProxyPort
         const sameRegistry = (run.npmRegistry ?? '') === machineCfg.npmRegistry
         const sameNetwork = sameProxy && sameRegistry
-        if (alive && run.version === runtime.version && run.localPort === localPort && sameNetwork) {
+        const runCredentialMode = run.credentialMode ?? 'remote-native'
+        const sameCredentialMode = runCredentialMode === machineCfg.credentialMode
+        const sameCredentialPort =
+          machineCfg.credentialMode !== 'local-proxy' ||
+          (run.credentialProxyPort ?? 0) === (credentialForward?.remotePort ?? 0)
+        const sameCredential = sameCredentialMode && sameCredentialPort
+        if (alive && run.version === runtime.version && run.localPort === localPort && sameNetwork && sameCredential) {
           reused = true
           op?.log(t('connect.log.reuseInstance', { pid: run.pid, port: run.remotePort }))
         } else if (alive) {
-          op?.log(
-            t('connect.log.configMismatch', {
-              reason: !sameNetwork ? t('connect.reason.networkChanged') : t('connect.reason.runtimeChanged'),
-            }),
-          )
+          const reason = !sameCredential
+            ? t('connect.reason.credentialChanged')
+            : !sameNetwork
+              ? t('connect.reason.networkChanged')
+              : t('connect.reason.runtimeChanged')
+          op?.log(t('connect.log.configMismatch', { reason }))
           await stopRuntime(transport, rpaths)
           run = undefined
         } else {
@@ -556,11 +683,25 @@ export class RemoteWorkspaceService {
         }
       }
       if (!reused || run === undefined) {
+        const proxyCredential =
+          credentialForward === undefined
+            ? undefined
+            : {
+                remotePort: credentialForward.remotePort,
+                placeholderToken: credentialPlaceholderToken(machineId),
+              }
         run = await startRuntime(transport, rpaths, runtime, localPort, {
-          extraEnv: this.installEnv(settings, machineCfg, expectedProxyPort),
+          extraEnv: this.installEnv(machineCfg.credentialMode, machineCfg, expectedProxyPort, proxyCredential),
           t,
           ...(expectedProxyPort === undefined ? {} : { proxyPort: expectedProxyPort }),
           ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
+          credentialMode: machineCfg.credentialMode,
+          ...(proxyCredential === undefined
+            ? {}
+            : {
+                credentialProxyPort: proxyCredential.remotePort,
+                credentialPlaceholderToken: proxyCredential.placeholderToken,
+              }),
           log: (line) => op?.log(line),
         })
       }
@@ -598,14 +739,18 @@ export class RemoteWorkspaceService {
       return session
     } catch (error) {
       if (tunnel !== undefined) await tunnel.close().catch(() => undefined)
+      if (credentialForward !== undefined) await credentialForward.close().catch(() => undefined)
+      if (credentialProxy !== undefined) await credentialProxy.close().catch(() => undefined)
       if (session.proxyTunnel !== undefined) await session.proxyTunnel.close().catch(() => undefined)
       session.proxyTunnel = undefined
+      session.credentialForward = undefined
+      session.credentialProxy = undefined
       if (transport !== undefined && !transport.isClosed) transport.end()
       session.transport = undefined
       session.tunnel = undefined
       session.api = undefined
       this.setStatus(session, 'failed', errorMessage(error))
-      for (const stepId of [stepSsh, stepNetwork, stepProvision, stepStart, stepTunnel]) {
+      for (const stepId of [stepSsh, stepNetwork, stepCredential, stepProvision, stepStart, stepTunnel]) {
         if (stepId === undefined) continue
         const st = op?.snapshot.steps.find((s) => s.id === stepId)
         if (st?.state === 'running') op?.step(stepId, 'error')
@@ -632,6 +777,8 @@ export class RemoteWorkspaceService {
     const session = this.sessions.get(machineId)
     if (session === undefined) return
     if (session.tunnel !== undefined) void session.tunnel.close()
+    if (session.credentialForward !== undefined) void session.credentialForward.close()
+    if (session.credentialProxy !== undefined) void session.credentialProxy.close()
     if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
     if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
     this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
@@ -661,7 +808,10 @@ export class RemoteWorkspaceService {
           const stopped = await stopRuntime(transport, paths)
           handle.log(stopped ? t('stop.log.stopped') : t('stop.log.none'))
           if (session?.tunnel !== undefined) await session.tunnel.close()
+          if (session?.credentialForward !== undefined) await session.credentialForward.close().catch(() => undefined)
+          if (session?.credentialProxy !== undefined) await session.credentialProxy.close().catch(() => undefined)
           if (session?.proxyTunnel !== undefined) await session.proxyTunnel.close().catch(() => undefined)
+          if (!tempTransport && session?.transport !== undefined && !session.transport.isClosed) session.transport.end()
           this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
           return { stopped }
         } finally {
@@ -916,17 +1066,40 @@ export class RemoteWorkspaceService {
     handle: OperationHandle,
     t: Translator,
   ): Promise<void> {
-    const settings = this.getSettings()
     const cfg = session.installConfig ?? this.machineConfigFor(session.status.machineId)
     const transport = session.transport!
+    const mode: CredentialMode =
+      session.run.credentialMode === 'local-env' ||
+      session.run.credentialMode === 'local-proxy' ||
+      session.run.credentialMode === 'remote-native'
+        ? session.run.credentialMode
+        : cfg.credentialMode
     handle.log(t('restart.log.start'))
     await stopRuntime(transport, session.paths)
     const proxyPort = session.proxyTunnel?.remotePort
+    let proxyCredential: { remotePort: number; placeholderToken: string } | undefined
+    if (mode === 'local-proxy') {
+      const remotePort = session.credentialForward?.remotePort ?? session.run.credentialProxyPort
+      if (remotePort === undefined) {
+        throw new Error(t('credential.error.proxyNotReady'))
+      }
+      proxyCredential = {
+        remotePort,
+        placeholderToken: credentialPlaceholderToken(session.status.machineId),
+      }
+    }
     const run = await startRuntime(transport, session.paths, session.runtime, session.run.localPort, {
-      extraEnv: this.installEnv(settings, cfg, proxyPort),
+      extraEnv: this.installEnv(mode, cfg, proxyPort, proxyCredential),
       t,
       ...(proxyPort === undefined ? {} : { proxyPort }),
       ...(cfg.npmRegistry === '' ? {} : { npmRegistry: cfg.npmRegistry }),
+      credentialMode: mode,
+      ...(proxyCredential === undefined
+        ? {}
+        : {
+            credentialProxyPort: proxyCredential.remotePort,
+            credentialPlaceholderToken: proxyCredential.placeholderToken,
+          }),
       log: (line) => handle.log(line),
     })
     session.run = run
@@ -1037,6 +1210,9 @@ export class RemoteWorkspaceService {
   dispose(): void {
     for (const session of this.sessions.values()) {
       if (session.tunnel !== undefined) void session.tunnel.close()
+      if (session.credentialForward !== undefined) void session.credentialForward.close()
+      if (session.credentialProxy !== undefined) void session.credentialProxy.close()
+      if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
       if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
     }
     this.sessions.clear()

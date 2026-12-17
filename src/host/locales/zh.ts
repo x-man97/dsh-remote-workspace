@@ -19,6 +19,7 @@ export const zh = {
   'error.registryNotString': 'npm 镜像源必须是字符串',
   'error.registryInvalidUrl': 'npm 镜像源必须是合法的 http(s) URL',
   'error.registryProtocol': 'npm 镜像源只支持 http(s) URL',
+  'error.invalidCredentialMode': '凭据来源只能是 remote-native、local-env 或 local-proxy',
   'error.notConnected': '机器尚未连接，请先点击“连接”',
   'error.remoteHome': '无法确定远端用户主目录：{output}',
   'error.portInUseReleased': '本地端口 127.0.0.1:{port} 已被占用，已释放并将在重试时重新分配',
@@ -32,6 +33,7 @@ export const zh = {
 
   'connect.step.ssh': '连接 SSH',
   'connect.step.network': '准备 npm 网络配置',
+  'connect.step.credential': '准备模型凭据代理',
   'connect.step.provision': '准备远端运行时（隔离托管根）',
   'connect.step.start': '启动远端 DSH',
   'connect.step.tunnel': '建立本地隧道与认证',
@@ -41,6 +43,10 @@ export const zh = {
   'connect.detail.networkTunnel': 'SSH 反向隧道 · 远端代理端口 {port}',
   'connect.log.networkDirect': 'npm 网络配置：远端直装（运行时与插件安装直接访问外网）',
   'connect.log.npmRegistry': 'npm 镜像源：{registry}',
+  'connect.log.credentialSource': '本机 DeepSeek 凭据来源：{source}',
+  'connect.log.credentialProxy':
+    '模型凭据代理：SSH 反向隧道（远端 127.0.0.1:{port}）→ 本机代理；远端只注入占位凭据与 baseURL 重定向，真实密钥不出本机',
+  'connect.detail.credentialProxy': 'SSH 反向隧道 · 远端端口 {port}',
   'connect.log.envWithNode': '远端环境：{os}/{arch}，Node {version}',
   'connect.log.envNoNode': '远端环境：{os}/{arch}（无 Node）',
   'connect.detail.provision': 'DSH {version} · {node}',
@@ -50,6 +56,7 @@ export const zh = {
   'connect.log.reuseInstance': '复用远端运行中实例（pid={pid}，远端端口 {port}）',
   'connect.log.configMismatch': '远端运行中实例与当前配置不一致（{reason}），先停止…',
   'connect.reason.networkChanged': 'npm 网络配置或镜像源变化',
+  'connect.reason.credentialChanged': '模型凭据模式变化',
   'connect.reason.runtimeChanged': '运行时配置变化',
   'connect.detail.started': 'pid={pid} · 远端端口 {port}',
   'connect.detail.tunnel': '127.0.0.1:{local} → 远端 {remote}',
@@ -149,6 +156,20 @@ export const zh = {
   'tunnel.error.startFailed': '本地隧道启动失败：{message}',
   'proxy.error.startFailed': '本地代理启动失败：{message}',
   'proxyTunnel.error.failed': '无法建立到本地网络的 SSH 反向隧道：{message}',
+
+  'credential.error.missingLocal':
+    '本机未找到可用的 DeepSeek API Key（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs 或 $DSH_HOME/.env）；凭据配置不支持 DeepSeek 账号登录，请配置 API Key 或切换凭据来源',
+  'credential.error.proxyNotReady': '凭据代理未就绪，无法以 local-proxy 模式重启远端运行时',
+  'credential.source.credentials-file': '.credentials.yaml',
+  'credential.source.env': '环境变量 DEEPSEEK_API_KEY',
+  'credential.source.dotenv': '$DSH_HOME/.env',
+  'credentialProxy.error.startFailed': '本地凭据代理启动失败：{message}',
+  'credentialProxy.error.unknownPath': '未知代理路径：{path}',
+  'credentialProxy.error.upstreamUrl': '无法解析上游地址：{url}',
+  'credentialProxy.error.noCredential':
+    '本机未找到可用的 DeepSeek API Key（DEEPSEEK_API_KEY 环境变量、本地 .credentials.yaml refs 或 $DSH_HOME/.env）；不支持 DeepSeek 账号登录',
+  'credentialProxy.error.upstreamFailed': '凭据代理上游请求失败：{message}',
+  'credentialProxy.error.reverseFailed': '无法建立凭据代理的 SSH 反向转发：{message}',
 
   'config.error.remoteParse': '远端 profile patch 解析失败：{message}',
   'config.log.keepRemote': '配置：远端已存在 {name} 的 {count} 条配置，按策略保留远端',

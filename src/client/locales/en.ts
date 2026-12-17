@@ -55,8 +55,10 @@ export const en: Record<keyof typeof zh, string> = {
   'addMachine.hint':
     'Host aliases in this machine\'s ~/.ssh/config are also read automatically. The host key is pinned on first connection (TOFU) and stored in the local plugin directory.',
 
-  'network.title': 'npm Network · {name}',
-  'network.subtitle': 'Applies to remote runtime installation and remote plugin installation',
+  'config.title': 'Configure · {name}',
+  'config.subtitle': 'Applies to this host: remote runtime, plugin installs, and model credentials',
+  'config.network': 'npm Network',
+  'config.applyHint': 'Changes take effect on the next connection (the remote runtime restarts automatically to apply network and credential settings).',
   'network.mode': 'Network mode',
   'network.direct': 'Direct on remote (default)',
   'network.tunnel': 'SSH tunnel to local network',
@@ -64,7 +66,6 @@ export const en: Record<keyof typeof zh, string> = {
   'network.tunnelShort': 'SSH tunnel',
   'network.registry': 'npm registry mirror (optional; leave empty for the official default)',
   'network.registryHint': 'Used for both runtime installation (npm install of DSH/pnpm) and plugin installation (pnpm via registry).',
-  'network.applyHint': 'Changes take effect on the next connection (the remote runtime restarts automatically).',
 
   'workspaces.connectHint': 'Existing remote workspaces appear after connecting.',
   'workspaces.loadFailed': 'Failed to load remote workspaces: {message}',
@@ -83,9 +84,13 @@ export const en: Record<keyof typeof zh, string> = {
   'machine.identityFile': 'key {file}',
   'machine.npmNetwork': 'npm network: {mode}',
   'machine.npmRegistry': 'npm registry: {registry}',
+  'machine.credentialMode': 'credentials: {mode}',
+  'credential.short.remoteNative': 'remote managed',
+  'credential.short.localEnv': 'local env',
+  'credential.short.localProxy': 'local proxy',
   'machine.openRemote': 'Open Remote Window',
   'machine.retryConnect': 'Retry Connection',
-  'machine.npmNetworkButton': 'npm Network',
+  'machine.configButton': 'Configure...',
   'machine.externalOpenHint': 'Remote page opened in a new tab · click to open again',
 
   'pluginStatus.not-installed': 'Not installed',
@@ -185,8 +190,15 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.credentials.source': 'Credential source',
   'settings.credentials.remoteNative': 'Remote managed credentials (default)',
   'settings.credentials.localEnv': 'Local environment variable injection',
-  'settings.credentials.localProxy': 'Local proxy (in development)',
-  'settings.credentials.hint': 'Managed credentials are configured under Models in the remote window; changes take effect on the next connection.',
+  'settings.credentials.localProxy': 'Local credential proxy (real key stays local)',
+  'settings.credentials.hint':
+    'Managed credentials are configured under Models in the remote window; local env injection and the local credential proxy use this machine\'s DeepSeek API key (resolved like local DSH: .credentials.yaml refs → DEEPSEEK_API_KEY environment variable → $DSH_HOME/.env). The local proxy forwards model requests through an SSH reverse tunnel, keeps the real key off the remote, and requires the local DSH host to stay running; changes take effect on the next connection.',
+  'settings.credentials.accountUnsupported':
+    'Note: local credential configuration does not support DeepSeek account sign-in; use an API key (DEEPSEEK_API_KEY or local .credentials.yaml refs).',
+  'settings.credentials.statusLoading': 'Checking local credential…',
+  'settings.credentials.available': '{provider} local credential: available (source: {source})',
+  'settings.credentials.unavailable':
+    '{provider} local credential: unavailable (no API key found; account sign-in is not supported — set DEEPSEEK_API_KEY or configure local .credentials.yaml)',
   'settings.sync.title': 'Plugin Sync Defaults',
   'settings.sync.config': 'Sync config by default (cordis.patch.yml plugin entries)',
   'settings.sync.data': 'Sync data by default (plugin data directories; SQLite uses consistent snapshots)',

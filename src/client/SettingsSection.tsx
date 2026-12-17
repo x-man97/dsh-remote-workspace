@@ -91,26 +91,6 @@ export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings
   const panels = (
     <div className="drw-settings">
       <div className="drw-panel">
-        <div className="drw-panel-title">{t('settings.credentials.title')}</div>
-        <div className="drw-field">
-          <label htmlFor="drw-credential-mode">{t('settings.credentials.source')}</label>
-          <select
-            id="drw-credential-mode"
-            className="drw-select"
-            value={settings.credentialMode}
-            onChange={(event) => update('credentialMode', event.target.value as Settings['credentialMode'])}
-          >
-            <option value="remote-native">{t('settings.credentials.remoteNative')}</option>
-            <option value="local-env">{t('settings.credentials.localEnv')}</option>
-            <option value="local-proxy" disabled>
-              {t('settings.credentials.localProxy')}
-            </option>
-          </select>
-          <span className="drw-hint">{t('settings.credentials.hint')}</span>
-        </div>
-      </div>
-
-      <div className="drw-panel">
         <div className="drw-panel-title">{t('settings.sync.title')}</div>
         <div className="drw-field">
           <label className="drw-check">

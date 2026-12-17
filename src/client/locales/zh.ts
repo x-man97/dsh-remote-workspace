@@ -53,8 +53,10 @@ export const zh = {
   'addMachine.hint':
     '也会自动读取本机 ~/.ssh/config 中的 Host 别名。主机密钥首次连接时固定（TOFU）并保存在本地插件目录。',
 
-  'network.title': 'npm 网络配置 · {name}',
-  'network.subtitle': '作用于远端运行时安装与远端插件安装',
+  'config.title': '配置 · {name}',
+  'config.subtitle': '作用于该主机的远端运行时、插件安装与模型凭据',
+  'config.network': 'npm 网络配置',
+  'config.applyHint': '修改后下次连接生效（会自动重启远端运行时以应用网络与凭据配置）。',
   'network.mode': '网络方式',
   'network.direct': '远端直装（默认）',
   'network.tunnel': 'SSH 隧道到本地网络',
@@ -62,7 +64,6 @@ export const zh = {
   'network.tunnelShort': 'SSH 隧道',
   'network.registry': 'npm 镜像源（可选，留空使用官方默认）',
   'network.registryHint': '同时用于运行时安装（DSH/pnpm 的 npm 安装）与插件安装（pnpm 经 registry）。',
-  'network.applyHint': '修改后下次连接生效（会自动重启远端运行时）。',
 
   'workspaces.connectHint': '连接后显示远端已有的工作区。',
   'workspaces.loadFailed': '读取远端工作区失败：{message}',
@@ -81,9 +82,13 @@ export const zh = {
   'machine.identityFile': '私钥 {file}',
   'machine.npmNetwork': 'npm 网络配置：{mode}',
   'machine.npmRegistry': 'npm 源：{registry}',
+  'machine.credentialMode': '凭据：{mode}',
+  'credential.short.remoteNative': '远端托管',
+  'credential.short.localEnv': '本地环境变量',
+  'credential.short.localProxy': '本地代理',
   'machine.openRemote': '打开远端窗口',
   'machine.retryConnect': '重试连接',
-  'machine.npmNetworkButton': 'npm 网络配置',
+  'machine.configButton': '配置...',
   'machine.externalOpenHint': '远端页面已在新标签页打开 · 点击再次打开',
 
   'pluginStatus.not-installed': '未安装',
@@ -183,8 +188,15 @@ export const zh = {
   'settings.credentials.source': '凭据来源',
   'settings.credentials.remoteNative': '远端托管凭据（默认）',
   'settings.credentials.localEnv': '本地环境变量注入',
-  'settings.credentials.localProxy': '本地代理（开发中）',
-  'settings.credentials.hint': '托管凭据在远端窗口的 Models 中配置；修改后下次连接生效。',
+  'settings.credentials.localProxy': '本地凭据代理（真实密钥不出本机）',
+  'settings.credentials.hint':
+    '远端托管凭据在远端窗口的 Models 中配置；本地环境变量注入与本地凭据代理使用本机 DeepSeek API Key（按本地 DSH 解析顺序：.credentials.yaml refs → DEEPSEEK_API_KEY 环境变量 → $DSH_HOME/.env）。本地凭据代理经 SSH 反向隧道转发模型请求，真实密钥不出本机，需保持本地 DSH 运行；修改后下次连接生效。',
+  'settings.credentials.accountUnsupported':
+    '注意：本地凭据配置不支持 DeepSeek 账号登录，请使用 API Key（DEEPSEEK_API_KEY 或本地 .credentials.yaml refs）。',
+  'settings.credentials.statusLoading': '正在检查本机凭据…',
+  'settings.credentials.available': '{provider} 本机凭据：可用（来源：{source}）',
+  'settings.credentials.unavailable':
+    '{provider} 本机凭据：不可用（未找到 API Key；不支持账号登录，请配置 DEEPSEEK_API_KEY 或本地 .credentials.yaml）',
   'settings.sync.title': '插件同步默认值',
   'settings.sync.config': '默认同步配置（cordis.patch.yml 插件条目）',
   'settings.sync.data': '默认同步数据（插件数据目录，SQLite 走一致快照）',

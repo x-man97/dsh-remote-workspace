@@ -143,6 +143,7 @@ export class SftpFs {
 export class SshTransport {
   private closed = false
   private sftpPromise: Promise<SftpFs> | undefined
+  private readonly reverseListeners = new Map<number, (info: { destPort?: number }, accept: () => ClientChannel, rejectConnection: () => void) => void>()
 
   private constructor(
     private readonly conn: InstanceType<typeof Client>,
@@ -348,8 +349,44 @@ export class SshTransport {
           return
         }
         if (typeof port === 'number' && port > 0) bound = port
+        this.reverseListeners.set(bound, listener)
         resolve(bound)
       })
+    })
+  }
+
+  /** Stop a reverse forward previously established with `forwardIn`. */
+  unforwardIn(remoteAddress: string, remotePort: number): Promise<void> {
+    const cleanup = (): void => {
+      const listener = this.reverseListeners.get(remotePort)
+      if (listener !== undefined) {
+        this.conn.removeListener('tcp connection', listener as never)
+        this.reverseListeners.delete(remotePort)
+      }
+    }
+    if (this.closed) {
+      cleanup()
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve()
+      }
+      const timer = setTimeout(finish, 1000)
+      timer.unref?.()
+      try {
+        this.conn.unforwardIn(remoteAddress, remotePort, () => {
+          clearTimeout(timer)
+          finish()
+        })
+      } catch {
+        clearTimeout(timer)
+        finish()
+      }
     })
   }
 
@@ -360,5 +397,6 @@ export class SshTransport {
       // ignore
     }
     this.closed = true
+    this.reverseListeners.clear()
   }
 }

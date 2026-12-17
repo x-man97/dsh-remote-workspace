@@ -285,7 +285,7 @@ stateDiagram-v2
 |---|---|---|---|
 | `remote-native` | 远端运行时使用托管 home 自己的凭据：用户在远端窗口的 Models 设置写入 `home/.credentials.yaml`，或启动时注入远端侧自有环境变量 | 默认 | v1 |
 | `local-env` | 启动远端运行时经 SSH exec 注入本地读取到的模型密钥环境变量（只存在远端进程环境，不落盘），界面明确提示；每次重启重新注入 | 可选 | v1 |
-| `local-proxy` | SSH 反向隧道 + 本机代理把模型请求代理回本地并注入真实 key，真实 key 不出本机；托管 home 只保留占位凭据与指向反向端口的 baseURL 重定向（与 `dsh-remote-explorer` 的路径路由代理同构） | 可选 | v1（M4 完成） |
+| `local-proxy` | SSH 反向隧道 + 本机代理把模型请求代理回本地并注入真实 key，真实 key 不出本机；托管 home 只保留占位凭据与指向反向端口的 baseURL 重定向（与 `dsh-remote-explorer` 的路径路由代理同构） | 可选 | v1（已实现） |
 
 因为远端 `DSH_HOME` 完全隔离，默认的 `remote-native` 不会自动读取远端用户 `~/.dsh/.credentials.yaml`；不想在远端重复配置密钥的用户可在设置页切换到 `local-env` 或 `local-proxy`。
 
@@ -365,7 +365,7 @@ window.dshDesktop?.windows?.list(): Promise<Array<{ windowId: string; key: strin
 
 ### 5.4 反向通道（凭据代理与可选状态胶囊）
 
-- `local-proxy` 凭据模式（设置页可选，见 4.6 / 6.5）需要一条 SSH 反向隧道：远端运行时把模型请求发到远端回环上的反向代理端口 → 经 SSH 反向转发回本机代理 → 本机代理注入真实 key 并按供应商路由到上游（与 `dsh-remote-explorer` 的 `/r/<provider>` 路径路由同构）。真实 key 不出本机；远端只拿到占位 token 与重定向后的 baseURL。
+- `local-proxy` 凭据模式（主机「配置...」可选，见 4.6 / 6.5）需要一条 SSH 反向隧道：远端运行时把模型请求发到远端回环上的反向代理端口 → 经 SSH 反向转发回本机代理 → 本机代理注入真实 key 并按供应商路由到上游（与 `dsh-remote-explorer` 的 `/r/<provider>` 路径路由同构）。真实 key 不出本机；远端只拿到占位 token 与重定向后的 baseURL。当前实现：远端启动时注入占位 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL=http://127.0.0.1:<反向端口>/deepseek`，反向隧道端口与占位 token 记录于远端 `run/remote.json`（0600）；本机代理按本地 DSH 凭据解析顺序（`.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`）实时读取 DeepSeek API Key 并转发到本地 `DEEPSEEK_BASE_URL`（默认官方端点）；本地凭据配置不支持 DeepSeek 账号登录。
 - 反向端口与占位 token 每台机器固定，写入托管根 `run/`（`0600`），仅回环可达。`local-proxy` 模式启用时本地宿主必须保持运行（隧道断开后远端模型调用失败，重连即恢复）。
 - 非凭据模式下 v1 不建立任何反向端口：插件管理与远端 API 调用都走正向隧道；「返回/停止」在桌面端属于本地标题栏（浮层或原生独立窗口，见 5.2）。
 - 可选的「远端状态胶囊」（v1.1）：往远端托管 profile 安装一个轻量伴随包（类似 `dsh-remote-explorer` 的 handoff bundle），远端页面经反向管理通道显示「返回本地管理页 / 关闭 / 停止」胶囊。
@@ -449,12 +449,10 @@ flowchart TD
 
 ### 6.5 设置页（本地 DSH 设置 → 远程工作区）
 
-通过 `settings.section`（及 `settings.section.icon`）注册独立设置页。所有配置项保存在本地 profile `cordis.patch.yml` 中本插件的条目 `config`（即插件的 Cordis `Config` schema），可随本地 DSH 自身的设置导入导出一起带走；机器级覆盖放在各机器「高级」对话框内，优先级高于全局设置。
+通过 `settings.section`（及 `settings.section.icon`）注册独立设置页。所有配置项保存在本地 profile `cordis.patch.yml` 中本插件的条目 `config`（即插件的 Cordis `Config` schema），可随本地 DSH 自身的设置导入导出一起带走；主机级配置（npm 网络配置、npm 镜像源、模型凭据来源）放在各主机「配置...」弹窗中统一配置，保存在本地插件数据 `machine-config.json`。
 
 | 分组 | 选项 | 取值 / 默认 |
 |---|---|---|
-| 模型凭据 | 凭据来源 | `remote-native`（默认）/ `local-env` / `local-proxy` |
-| 模型凭据 | `local-env` / `local-proxy` 的密钥来源 | 跟随本地 DSH 凭据解析顺序（环境变量 → 本地 `~/.dsh/.credentials.yaml`）；界面只显示供应商名与是否可用，不回显密钥 |
 | 插件同步 | 安装时默认勾选「同步配置」 | 开（默认） |
 | 插件同步 | 安装时默认勾选「同步数据」 | 关（默认） |
 | 插件同步 | 默认冲突策略 | `保留远端`（默认）/ `本地覆盖远端` / `逐项决定` |
@@ -472,7 +470,8 @@ flowchart TD
 | 窗口 | 窗口单例粒度 | 每台机器一个窗口（默认，窗口内切换工作区）/ 每个工作区一个窗口（预留，窗口实例键由 `machineId` 扩展为 `workspaceId`） |
 | 界面 | 浏览器模式多窗口提醒 | 开（默认） |
 
-- 设置页中尚未实现的模式可见但禁用，并标注计划阶段（如 `local-proxy` 在 M4 生效）。
+- 主机凭据来源（`remote-native` 默认 / `local-env` / `local-proxy`）按主机在「配置...」弹窗中选择；`local-env` / `local-proxy` 的密钥来源跟随本地 DSH 凭据解析顺序（本地 `.credentials.yaml` refs → 环境变量 → `$DSH_HOME/.env`），仅支持 API Key、不支持 DeepSeek 账号登录，界面只显示供应商名与是否可用，不回显密钥。
+- 设置页中尚未实现的模式可见但禁用，并标注计划阶段（如运行时安装策略 `upload` 待后续版本）。
 - 设置项变更立即作用于后续操作；涉及运行时启动参数（凭据来源、`remoteRoot`、profile、agent 根）的变更在下次连接/重启远端运行时时生效，界面标注「下次连接生效」。
 
 ## 7. 远程插件管理
@@ -764,7 +763,7 @@ Plan {
 | `known-hosts.json` | SSH 主机密钥固定记录（host:port → 公钥指纹） |
 | `logs/` | 本地日志（已脱敏） |
 
-- 插件设置（凭据来源、默认同步/冲突策略、批量默认模式、运行时与数据选项，见 6.5）保存在本地 profile `cordis.patch.yml` 中 `dsh-remote-workspace` 条目的 `config`（Cordis `Config` schema），不放在数据目录。
+- 插件设置（默认同步/冲突策略、批量默认模式、运行时与数据选项，见 6.5）保存在本地 profile `cordis.patch.yml` 中 `dsh-remote-workspace` 条目的 `config`（Cordis `Config` schema），不放在数据目录；主机级配置（npm 网络配置、npm 镜像源、模型凭据来源）保存在数据目录 `machine-config.json`。
 - 敏感信息不落盘：SSH 密码只在内存；远端 token 按需缓存在受保护文件（`0600`）或每次重连从远端 `run` 文件读取；`local-proxy` 占位 token 与反向端口在远端 `run/`（`0600`）。
 
 ### 10.2 本地 HTTP API（`/api/dsh-remote-workspace/*`，同源已鉴权）

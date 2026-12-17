@@ -84,6 +84,12 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
       }),
     },
     {
+      path: `${ROUTE_PREFIX}/credentials/status`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, _body, t) => service.getCredentialStatus(t)),
+    },
+    {
       path: `${ROUTE_PREFIX}/machines`,
       methods: ['POST'],
       requestBody: 'buffered',
@@ -110,7 +116,7 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
       }),
     },
     {
-      path: `${ROUTE_PREFIX}/machines/network`,
+      path: `${ROUTE_PREFIX}/machines/config`,
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: handler(async (_request, body, t) =>
@@ -119,6 +125,7 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
           {
             ...(body.installNetwork !== undefined ? { installNetwork: body.installNetwork } : {}),
             ...(body.npmRegistry !== undefined ? { npmRegistry: body.npmRegistry } : {}),
+            ...(body.credentialMode !== undefined ? { credentialMode: body.credentialMode } : {}),
           },
           t,
         ),

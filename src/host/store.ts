@@ -11,7 +11,6 @@ import type {
 } from '../shared/types.js'
 
 export const DEFAULT_SETTINGS: Settings = {
-  credentialMode: 'remote-native',
   defaultSyncConfig: true,
   defaultSyncData: false,
   defaultConflictPolicy: 'keepRemote',
@@ -25,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export interface MachineConfigRecord {
   installNetwork?: InstallNetwork
   npmRegistry?: string
+  credentialMode?: CredentialMode
 }
 
 export class JsonFile<T> {
@@ -59,6 +59,7 @@ export interface LocalStore {
   knownHosts: JsonFile<Record<string, string>>
   ports: JsonFile<Record<string, number>>
   proxyPorts: JsonFile<Record<string, number>>
+  credentialPorts: JsonFile<Record<string, number>>
 }
 
 function asArray<T>(raw: unknown): T[] {
@@ -68,16 +69,11 @@ function asArray<T>(raw: unknown): T[] {
 function normalizeSettings(raw: unknown): Settings {
   if (raw === null || typeof raw !== 'object') return { ...DEFAULT_SETTINGS }
   const r = raw as Record<string, unknown>
-  const credentialMode: CredentialMode =
-    r.credentialMode === 'local-env' || r.credentialMode === 'local-proxy' || r.credentialMode === 'remote-native'
-      ? r.credentialMode
-      : DEFAULT_SETTINGS.credentialMode
   const defaultConflictPolicy: ConflictPolicy =
     r.defaultConflictPolicy === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote'
   const windowMode: WindowMode =
     r.windowMode === 'overlay' || r.windowMode === 'external-browser' ? r.windowMode : 'auto'
   return {
-    credentialMode,
     defaultSyncConfig: typeof r.defaultSyncConfig === 'boolean' ? r.defaultSyncConfig : DEFAULT_SETTINGS.defaultSyncConfig,
     defaultSyncData: typeof r.defaultSyncData === 'boolean' ? r.defaultSyncData : DEFAULT_SETTINGS.defaultSyncData,
     defaultConflictPolicy,
@@ -107,6 +103,13 @@ export function createLocalStore(dataDir: string): LocalStore {
           const entry: MachineConfigRecord = {}
           if (record.installNetwork === 'direct' || record.installNetwork === 'tunnel') entry.installNetwork = record.installNetwork
           if (typeof record.npmRegistry === 'string' && record.npmRegistry.trim() !== '') entry.npmRegistry = record.npmRegistry.trim()
+          if (
+            record.credentialMode === 'local-env' ||
+            record.credentialMode === 'local-proxy' ||
+            record.credentialMode === 'remote-native'
+          ) {
+            entry.credentialMode = record.credentialMode
+          }
           if (Object.keys(entry).length > 0) result[id] = entry
         }
         return result
@@ -132,6 +135,18 @@ export function createLocalStore(dataDir: string): LocalStore {
     ),
     proxyPorts: new JsonFile<Record<string, number>>(
       join(dataDir, 'proxy-ports.json'),
+      () => ({}),
+      (raw) =>
+        raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+          ? Object.fromEntries(
+              Object.entries(raw as Record<string, unknown>).filter(
+                (entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0,
+              ),
+            )
+          : {},
+    ),
+    credentialPorts: new JsonFile<Record<string, number>>(
+      join(dataDir, 'credential-ports.json'),
       () => ({}),
       (raw) =>
         raw !== null && typeof raw === 'object' && !Array.isArray(raw)

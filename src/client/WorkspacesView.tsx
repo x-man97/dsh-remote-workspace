@@ -1,7 +1,15 @@
 import { useEffect, useState, type ReactElement } from 'react'
 
-import type { InstallNetwork, MachineInfo, MachineState, MachineStateView, RemoteWorkspaceInfo } from '../shared/types'
-import { apiPost } from './api'
+import type {
+  CredentialMode,
+  CredentialStatus,
+  InstallNetwork,
+  MachineInfo,
+  MachineState,
+  MachineStateView,
+  RemoteWorkspaceInfo,
+} from '../shared/types'
+import { apiGet, apiPost } from './api'
 import { useI18n, type I18nKey } from './i18n'
 
 const STATE_KEY: Record<MachineState, I18nKey> = {
@@ -12,6 +20,12 @@ const STATE_KEY: Record<MachineState, I18nKey> = {
   tunnelling: 'state.tunnelling',
   connected: 'state.connected',
   failed: 'state.failed',
+}
+
+const CREDENTIAL_SHORT_KEY: Record<CredentialMode, I18nKey> = {
+  'remote-native': 'credential.short.remoteNative',
+  'local-env': 'credential.short.localEnv',
+  'local-proxy': 'credential.short.localProxy',
 }
 
 function stateTone(state: MachineState): string {
@@ -107,16 +121,41 @@ function AddMachineForm(props: {
   )
 }
 
-function NetworkDialog(props: {
+function ConfigDialog(props: {
   machine: MachineInfo
   onClose: () => void
-  onSave: (machineId: string, patch: { installNetwork: InstallNetwork; npmRegistry?: string }) => Promise<void>
+  onSave: (
+    machineId: string,
+    patch: { installNetwork: InstallNetwork; npmRegistry?: string; credentialMode: CredentialMode },
+  ) => Promise<void>
 }): ReactElement {
   const t = useI18n()
   const [installNetwork, setInstallNetwork] = useState<InstallNetwork>(props.machine.installNetwork === 'tunnel' ? 'tunnel' : 'direct')
   const [npmRegistry, setNpmRegistry] = useState(props.machine.npmRegistry ?? '')
+  const [credentialMode, setCredentialMode] = useState<CredentialMode>(props.machine.credentialMode)
+  const [credentialStatus, setCredentialStatus] = useState<CredentialStatus | undefined>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | undefined>()
+
+  useEffect(() => {
+    if (credentialMode === 'remote-native') {
+      setCredentialStatus(undefined)
+      return
+    }
+    let cancelled = false
+    setCredentialStatus(undefined)
+    apiGet<CredentialStatus>('/credentials/status')
+      .then((value) => {
+        if (!cancelled) setCredentialStatus(value)
+      })
+      .catch(() => {
+        if (!cancelled) setCredentialStatus(undefined)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [credentialMode])
+
   const save = async (): Promise<void> => {
     setSaving(true)
     setError(undefined)
@@ -125,6 +164,7 @@ function NetworkDialog(props: {
       await props.onSave(props.machine.id, {
         installNetwork,
         ...(trimmed === '' ? { npmRegistry: '' } : { npmRegistry: trimmed }),
+        credentialMode,
       })
       props.onClose()
     } catch (reason) {
@@ -143,14 +183,15 @@ function NetworkDialog(props: {
       <div className="drw-modal" role="dialog" aria-modal="true" style={{ width: 'min(560px, 100%)' }}>
         <div className="drw-modal-head">
           <div>
-            <div className="drw-modal-title">{t('network.title', { name: props.machine.name })}</div>
-            <div className="drw-hint">{t('network.subtitle')}</div>
+            <div className="drw-modal-title">{t('config.title', { name: props.machine.name })}</div>
+            <div className="drw-hint">{t('config.subtitle')}</div>
           </div>
           <button className="drw-btn drw-btn-sm drw-btn-ghost" onClick={props.onClose} disabled={saving}>
             ✕
           </button>
         </div>
         <div className="drw-modal-body">
+          <div className="drw-panel-title">{t('config.network')}</div>
           <div className="drw-field">
             <label htmlFor="drw-machine-network">{t('network.mode')}</label>
             <select
@@ -174,8 +215,45 @@ function NetworkDialog(props: {
             />
             <span className="drw-hint">{t('network.registryHint')}</span>
           </div>
+
+          <div className="drw-panel-title" style={{ marginTop: 14 }}>
+            {t('settings.credentials.title')}
+          </div>
+          <div className="drw-field">
+            <label htmlFor="drw-machine-credential">{t('settings.credentials.source')}</label>
+            <select
+              id="drw-machine-credential"
+              className="drw-select"
+              value={credentialMode}
+              onChange={(event) => setCredentialMode(event.target.value as CredentialMode)}
+            >
+              <option value="remote-native">{t('settings.credentials.remoteNative')}</option>
+              <option value="local-env">{t('settings.credentials.localEnv')}</option>
+              <option value="local-proxy">{t('settings.credentials.localProxy')}</option>
+            </select>
+            {credentialMode !== 'remote-native' && (
+              <span
+                className="drw-hint"
+                style={credentialStatus?.available === false ? { color: 'var(--drw-danger)' } : undefined}
+              >
+                {credentialStatus === undefined
+                  ? t('settings.credentials.statusLoading')
+                  : credentialStatus.available
+                    ? t('settings.credentials.available', {
+                        provider: credentialStatus.provider,
+                        source: credentialStatus.source ?? '',
+                      })
+                    : t('settings.credentials.unavailable', { provider: credentialStatus.provider })}
+              </span>
+            )}
+            <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
+              {t('settings.credentials.accountUnsupported')}
+            </span>
+            <span className="drw-hint">{t('settings.credentials.hint')}</span>
+          </div>
+
           {error !== undefined && <div className="drw-errorbox">{error}</div>}
-          <div className="drw-hint">{t('network.applyHint')}</div>
+          <div className="drw-hint">{t('config.applyHint')}</div>
         </div>
         <div className="drw-modal-foot">
           <button className="drw-btn" onClick={props.onClose} disabled={saving}>
@@ -201,7 +279,10 @@ export function WorkspacesView(props: {
   onOpen: (machine: MachineInfo) => void
   onAddMachine: (input: { name?: string; host: string; port: number; user: string; identityFile?: string }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
-  onSaveMachineNetwork: (machineId: string, patch: { installNetwork: InstallNetwork; npmRegistry?: string }) => Promise<void>
+  onSaveMachineConfig: (
+    machineId: string,
+    patch: { installNetwork: InstallNetwork; npmRegistry?: string; credentialMode: CredentialMode },
+  ) => Promise<void>
   overlayMachineIds: string[]
   externalUrls: Record<string, string>
   onToast: (message: string) => void
@@ -211,7 +292,7 @@ export function WorkspacesView(props: {
   const [addingMachine, setAddingMachine] = useState(view.machines.length === 0)
   const [remoteWs, setRemoteWs] = useState<Record<string, RemoteWsState>>({})
   const [reloadKey, setReloadKey] = useState(0)
-  const [networkDialogId, setNetworkDialogId] = useState<string | undefined>(undefined)
+  const [configDialogId, setConfigDialogId] = useState<string | undefined>(undefined)
   const busyMachineId = props.busyMachineId
 
   const connectedKey = view.machines
@@ -296,7 +377,7 @@ export function WorkspacesView(props: {
     )
   }
 
-  const networkMachine = networkDialogId === undefined ? undefined : view.machines.find((item) => item.id === networkDialogId)
+  const configMachine = configDialogId === undefined ? undefined : view.machines.find((item) => item.id === configDialogId)
   return (
     <>
     <div className="drw-page">
@@ -345,6 +426,7 @@ export function WorkspacesView(props: {
               mode: machine.installNetwork === 'tunnel' ? t('network.tunnelShort') : t('network.directShort'),
             }),
           )
+          metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
           if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
           return (
             <div className="drw-card" key={machine.id}>
@@ -384,8 +466,8 @@ export function WorkspacesView(props: {
                       {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
                     </button>
                   )}
-                  <button className="drw-btn drw-btn-sm" onClick={() => setNetworkDialogId(machine.id)} disabled={busy}>
-                    {t('machine.npmNetworkButton')}
+                  <button className="drw-btn drw-btn-sm" onClick={() => setConfigDialogId(machine.id)} disabled={busy}>
+                    {t('machine.configButton')}
                   </button>
                   {machine.source === 'manual' && !connected && (
                     <button
@@ -418,12 +500,12 @@ export function WorkspacesView(props: {
         })}
       </div>
     </div>
-    {networkMachine !== undefined && (
-      <NetworkDialog
-        key={networkMachine.id}
-        machine={networkMachine}
-        onClose={() => setNetworkDialogId(undefined)}
-        onSave={props.onSaveMachineNetwork}
+    {configMachine !== undefined && (
+      <ConfigDialog
+        key={configMachine.id}
+        machine={configMachine}
+        onClose={() => setConfigDialogId(undefined)}
+        onSave={props.onSaveMachineConfig}
       />
     )}
     </>
