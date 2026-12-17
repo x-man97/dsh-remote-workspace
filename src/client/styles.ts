@@ -104,9 +104,12 @@ const CSS = `
 .drw-log-item-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--drw-muted); font-size: 11.5px; }
 .drw-log-detail { margin-bottom: 0; }
 @media (max-width: 900px) { .drw-logs-layout { grid-template-columns: 1fr; } }
-body.drw-has-shell #root { padding-top: 36px; box-sizing: border-box; }
-.drw-shell-bar { position: fixed; top: 0; left: 0; right: 0; height: 36px; z-index: 3210; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; background: var(--dsw-alias-bg-layer-2, #f1f2f5); border-bottom: 1px solid var(--dsw-alias-border-l3, #dfe2e8); color: var(--dsw-alias-label-primary, #18202c); font: 12.5px/1 var(--dsh-font-family-content, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); box-sizing: border-box; -webkit-app-region: drag; }
+html { --drw-shell-h: max(36px, var(--dsh-frame-top-clearance, 0px)); }
+body.drw-has-shell #root { padding-top: var(--drw-shell-h); box-sizing: border-box; }
+.drw-shell-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--drw-shell-h); z-index: 3210; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; background: var(--dsw-alias-bg-layer-2, #f1f2f5); border-bottom: 1px solid var(--dsw-alias-border-l3, #dfe2e8); color: var(--dsw-alias-label-primary, #18202c); font: 12.5px/1 var(--dsh-font-family-content, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); box-sizing: border-box; -webkit-app-region: drag; }
 html[data-platform="darwin"] .drw-shell-bar { padding-left: 78px; }
+html[data-windows-titlebar] .drw-shell-bar { padding-right: 140px; }
+html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { padding-right: 10px; }
 .drw-shell-bar button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
 .drw-shell-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; -webkit-app-region: no-drag; }
 .drw-shell-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid transparent; border-bottom: none; background: transparent; color: var(--dsw-alias-label-secondary, #667085); border-radius: 8px 8px 0 0; cursor: pointer; white-space: nowrap; font-size: 12.5px; }
@@ -118,7 +121,7 @@ html[data-platform="darwin"] .drw-shell-bar { padding-left: 78px; }
 .drw-shell-btn { border: 1px solid var(--dsw-alias-border-l3, #dfe2e8); background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #18202c); border-radius: 8px; height: 26px; padding: 0 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .drw-shell-btn:hover { background: var(--dsw-alias-bg-layer-2, #f1f2f5); }
 .drw-shell-btn-danger { color: #d34a4a; }
-.drw-overlay-body { position: fixed; top: 36px; left: 0; right: 0; bottom: 0; z-index: 3000; background: #0e1116; display: flex; }
+.drw-overlay-body { position: fixed; top: var(--drw-shell-h, 36px); left: 0; right: 0; bottom: 0; z-index: 3000; background: #0e1116; display: flex; }
 .drw-overlay-view { position: absolute; inset: 0; display: flex; }
 .drw-overlay-view webview { flex: 1; width: 100%; height: 100%; border: none; }
 .drw-overlay-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #aab4c5; font-size: 13px; flex-direction: column; gap: 8px; pointer-events: none; text-align: center; padding: 20px; }
