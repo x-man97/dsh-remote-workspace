@@ -717,9 +717,6 @@ export function WorkspacesView(props: {
                 {t('workspaces.sessionCount', { path: workspace.path, count: workspace.sessionCount })}
               </div>
             </div>
-            <button className="drw-btn drw-btn-sm" onClick={() => props.onOpen(machine)}>
-              {t('common.open')}
-            </button>
           </div>
         ))}
       </>
