@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, type ReactElement } from 'react'
+import { createElement, useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
 
 import { t, useI18n } from './i18n'
 
@@ -30,7 +30,7 @@ const READY_PROBE =
 /**
  * Right edge (px) of the controls DSH itself pins to the Windows caption strip: the sidebar
  * toggle, the collapsed-mode New Session button and the preload's "Application / Edit" menubar.
- * They sit above the overlay layer, so the remote tab bar reserves this width on its left.
+ * They sit above the overlay layer, so the remote tab bar starts after this width on its left.
  */
 function measureWindowsCaptionLead(): number {
   const root = document.documentElement
@@ -247,7 +247,7 @@ export function RemoteWindow(props: {
     document.body.classList.toggle('drw-overlay-open', hasTabs && props.visible)
   }, [hasTabs, props.visible])
   // Windows desktop: keep the tab bar clear of the DSH caption controls that share the top strip.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hasTabs) return
     const root = document.documentElement
     if (!root.hasAttribute('data-windows-titlebar')) return

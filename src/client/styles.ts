@@ -120,8 +120,10 @@ html:not([data-windows-titlebar]) body.drw-has-shell #root { padding-top: var(--
 .drw-shell-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--drw-shell-h); z-index: 3210; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; background: var(--dsw-alias-bg-layer-2, #f1f2f5); border-bottom: 1px solid var(--dsw-alias-border-l3, #dfe2e8); color: var(--dsw-alias-label-primary, #18202c); font: 12.5px/1 var(--dsh-font-family-content, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); box-sizing: border-box; -webkit-app-region: drag; }
 html[data-platform="darwin"] .drw-shell-bar { padding-left: 96px; }
 html[data-platform="darwin"][data-fullscreen] .drw-shell-bar { padding-left: 12px; }
-html[data-windows-titlebar] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 140px; }
-html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 10px; }
+/* Windows: the tab bar starts after the measured native caption controls (sidebar toggle, collapsed
+   New Session button, menubar) instead of covering them with the full-width opaque drag strip. */
+html[data-windows-titlebar] .drw-shell-bar { left: var(--drw-shell-lead, 12px); padding-left: 0; padding-right: 140px; }
+html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { left: var(--drw-shell-lead, 12px); padding-left: 0; padding-right: 10px; }
 /* macOS hiddenInset: DSH chrome marks its draggable rows (sidebar logo row, conversation header, top strip)
    with data-window-drag. Native drag regions keep hit-testing even when the remote overlay covers them, so
    they swallow clicks over the top of the webview (remote sidebar DeepSeek logo, collapse toggle). Disable
