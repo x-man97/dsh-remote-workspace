@@ -1,6 +1,8 @@
 import { createElement, useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
 
 import { t, useI18n } from './i18n'
+import { GuestBridge } from './remoteBridge'
+import { shellToast } from './shell'
 
 export interface RemoteTab {
   id: string
@@ -91,6 +93,31 @@ function RemoteWebview(props: {
     let started = false
     let probeTimer: number | undefined
     let failCount = 0
+    const allowedOrigin = (() => {
+      try {
+        return new URL(props.tab.url).origin
+      } catch {
+        return undefined
+      }
+    })()
+    const isTrustedPage = (): boolean => {
+      if (allowedOrigin === undefined) return false
+      try {
+        return new URL(el.getURL()).origin === allowedOrigin
+      } catch {
+        return false
+      }
+    }
+    const uploadBridge =
+      document.documentElement.dataset.platform === 'win32' ||
+      document.documentElement.hasAttribute('data-windows-titlebar') ||
+      /^Win/i.test(navigator.platform || '') ||
+      /Windows/i.test(navigator.userAgent || '')
+    const bridge = new GuestBridge(el, shellToast, isTrustedPage, uploadBridge)
+    const onConsole = (...args: unknown[]): void => {
+      bridge.handleConsole(args)
+    }
+    el.addEventListener('console-message', onConsole as EventListener)
     const stopProbe = (): void => {
       if (probeTimer !== undefined) {
         window.clearInterval(probeTimer)
@@ -147,6 +174,8 @@ function RemoteWebview(props: {
     }
     const onDomReady = (): void => {
       domReadyRef.current = true
+      bridge.reset()
+      bridge.inject()
       if (!started) load()
       else startProbe()
     }
@@ -170,6 +199,8 @@ function RemoteWebview(props: {
       if (probeControlRef.current === probeControl) probeControlRef.current = undefined
       el.removeEventListener('dom-ready', onDomReady)
       el.removeEventListener('did-fail-load', onFail as EventListener)
+      el.removeEventListener('console-message', onConsole as EventListener)
+      bridge.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.tab.id, props.tab.lease, props.tab.url])

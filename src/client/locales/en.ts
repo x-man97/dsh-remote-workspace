@@ -271,6 +271,17 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.runtime.dshVersion': 'DSH version (empty follows local)',
   'settings.runtime.hint': 'Fully isolated under the management root; native ~/.dsh is never read or written. Reconnect to apply changes.',
 
+  'remoteBridge.savedTo': 'Saved to {path}',
+  'remoteBridge.downloadFailed': 'Download failed: {message}',
+  'remoteBridge.downloadCancelled': 'Download cancelled',
+  'remoteBridge.downloading': 'Downloading {name}…',
+  'remoteBridge.downloadingTo': 'Downloading {name} → {path}',
+  'remoteBridge.downloadingProgress': 'Downloading {name} ({percent}%)',
+  'remoteBridge.downloadingBytes': 'Downloading {name} ({size})',
+  'remoteBridge.transferInterrupted': 'The transfer was interrupted; please retry',
+  'remoteBridge.busy': 'Too many transfers in progress; try again shortly',
+  'remoteBridge.invalidData': 'Invalid file transfer data',
+
   'remoteWindow.loadFailedCode': 'Load failed (error code {code})',
   'remoteWindow.localTab': 'Local DSH',
   'remoteWindow.localTabTitle': 'Local DeepSeek Harness (local DSH page)',

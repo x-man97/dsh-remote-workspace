@@ -270,6 +270,25 @@ export interface OpenWindowResult {
   localPort: number
 }
 
+export interface LocalPickFile {
+  name: string
+  type: string
+  size: number
+  relativePath?: string
+}
+
+export interface LocalPickResponse {
+  cancelled: boolean
+  pickId?: string
+  files: LocalPickFile[]
+}
+
+export interface LocalPickChunkResponse {
+  data: string
+  nextOffset: number
+  eof: boolean
+}
+
 export const ROUTE_PREFIX = '/api/dsh-remote-workspace'
 export const LOCALE_HEADER = 'x-drw-locale'
 export const PLUGIN_NAME = '@x-man007/dsh-remote-workspace'

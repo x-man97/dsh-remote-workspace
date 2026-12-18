@@ -269,6 +269,17 @@ export const zh = {
   'settings.runtime.dshVersion': 'DSH 版本（留空跟随本地）',
   'settings.runtime.hint': '完全隔离在管理根内，不读写原生 ~/.dsh；修改后重新连接生效。',
 
+  'remoteBridge.savedTo': '已保存到 {path}',
+  'remoteBridge.downloadFailed': '下载失败：{message}',
+  'remoteBridge.downloadCancelled': '已取消下载',
+  'remoteBridge.downloading': '正在下载 {name}…',
+  'remoteBridge.downloadingTo': '正在下载 {name} → {path}',
+  'remoteBridge.downloadingProgress': '正在下载 {name}（{percent}%）',
+  'remoteBridge.downloadingBytes': '正在下载 {name}（{size}）',
+  'remoteBridge.transferInterrupted': '传输已中断，请重试',
+  'remoteBridge.busy': '同时进行的传输过多，请稍后重试',
+  'remoteBridge.invalidData': '文件数据传输无效',
+
   'remoteWindow.loadFailedCode': '加载失败（错误码 {code}）',
   'remoteWindow.localTab': '本地 DSH',
   'remoteWindow.localTabTitle': '本地 DeepSeek Harness（本地 DSH 页面）',

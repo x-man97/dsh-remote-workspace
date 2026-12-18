@@ -1,6 +1,8 @@
 import type { ApplyRequest, PlanRequest, Settings } from '../shared/types.js'
 import { ROUTE_PREFIX } from '../shared/types.js'
 import { ServiceError } from './errors.js'
+import type { LocalDownloadService } from './local-download.js'
+import type { LocalFilePicker } from './local-pick.js'
 import { createTranslator, LOCALE_HEADER, type Translator } from './i18n.js'
 import type { RemoteWorkspaceService } from './service.js'
 import { errorMessage } from './util.js'
@@ -66,7 +68,7 @@ function handler(
   }
 }
 
-export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
+export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFilePicker, downloader: LocalDownloadService): RouteDef[] {
   return [
     {
       path: `${ROUTE_PREFIX}/state`,
@@ -253,6 +255,73 @@ export function registerRoutes(service: RemoteWorkspaceService): RouteDef[] {
         const autoApproveBuilds = body.autoApproveBuilds === true
         return { opId: service.apply(machineId, request, { autoApproveBuilds }, t) }
       }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-bridge/pick`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) =>
+        picker.pick(
+          {
+            prompt: t('pick.prompt'),
+            multiple: body.multiple === true,
+            directory: body.directory === true,
+          },
+          t,
+        ),
+      ),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-bridge/chunk`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const pickId = requireString(body, 'pickId', t)
+        if (
+          typeof body.fileIndex !== 'number' ||
+          typeof body.offset !== 'number' ||
+          typeof body.length !== 'number'
+        ) {
+          throw new ServiceError('PICK_INVALID', t('error.pickInvalid'))
+        }
+        return picker.readChunk(pickId, body.fileIndex, body.offset, body.length, t)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-bridge/download/begin`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const name = typeof body.name === 'string' && body.name.trim() !== '' ? body.name : 'download'
+        return downloader.begin(name, t)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-bridge/download/append`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const downloadId = requireString(body, 'downloadId', t)
+        const data = body.data
+        if (typeof data !== 'string' || data.length > 16 * 1024 * 1024) {
+          throw new ServiceError('DOWNLOAD_INVALID', t('error.downloadInvalid'))
+        }
+        return downloader.append(downloadId, Buffer.from(data, 'base64'), t)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-bridge/download/finish`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => downloader.finish(requireString(body, 'downloadId', t), t)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-bridge/download/abort`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({
+        aborted: await downloader.abort(requireString(body, 'downloadId', t)),
+      })),
     },
     {
       path: `${ROUTE_PREFIX}/operation`,
