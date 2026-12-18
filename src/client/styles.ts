@@ -121,6 +121,11 @@ html:not([data-windows-titlebar]) body.drw-has-shell #root { padding-top: var(--
 html[data-platform="darwin"] .drw-shell-bar { padding-left: 78px; }
 html[data-windows-titlebar] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 140px; }
 html[data-windows-titlebar][data-fullscreen] .drw-shell-bar { padding-left: var(--drw-shell-lead, 12px); padding-right: 10px; }
+/* macOS hiddenInset: DSH chrome marks its draggable rows (sidebar logo row, conversation header, top strip)
+   with data-window-drag. Native drag regions keep hit-testing even when the remote overlay covers them, so
+   they swallow clicks over the top of the webview (remote sidebar DeepSeek logo, collapse toggle). Disable
+   them while the overlay is open and keep only the shell bar draggable. */
+body.drw-overlay-open [data-window-drag] { -webkit-app-region: no-drag !important; }
 .drw-shell-bar button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
 /* The strip stays a native drag region (move window, double-click maximize/restore); only the tabs themselves opt out. */
 .drw-shell-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; }

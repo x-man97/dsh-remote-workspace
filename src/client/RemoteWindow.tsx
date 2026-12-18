@@ -194,7 +194,8 @@ export function RemoteWindow(props: {
   const hasTabs = props.tabs.length > 0
   useEffect(() => {
     document.body.classList.toggle('drw-has-shell', hasTabs)
-  }, [hasTabs])
+    document.body.classList.toggle('drw-overlay-open', hasTabs && props.visible)
+  }, [hasTabs, props.visible])
   // Windows desktop: keep the tab bar clear of the DSH caption controls that share the top strip.
   useEffect(() => {
     if (!hasTabs) return
@@ -254,7 +255,7 @@ export function RemoteWindow(props: {
   }, [hasTabs])
   useEffect(
     () => () => {
-      document.body.classList.remove('drw-has-shell')
+      document.body.classList.remove('drw-has-shell', 'drw-overlay-open')
     },
     [],
   )
