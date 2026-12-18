@@ -253,7 +253,32 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
           conflictPolicy: body.conflictPolicy === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote',
         }
         const autoApproveBuilds = body.autoApproveBuilds === true
+        const planId = typeof body.planId === 'string' && body.planId.trim() !== '' ? body.planId.trim() : undefined
+        if (planId !== undefined) {
+          const approvedBuilds = Array.isArray(body.approvedBuilds)
+            ? body.approvedBuilds.filter((item): item is string => typeof item === 'string')
+            : undefined
+          return {
+            opId: await service.applyPlan(planId, {
+              autoApproveBuilds,
+              ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
+            }, t),
+          }
+        }
         return { opId: service.apply(machineId, request, { autoApproveBuilds }, t) }
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/ui-events`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: handler(async (request) => {
+        const url = new URL(request.url)
+        const sinceRaw = Number(url.searchParams.get('since') ?? '0')
+        const waitRaw = Number(url.searchParams.get('wait') ?? '25000')
+        const since = Number.isFinite(sinceRaw) && sinceRaw >= 0 ? Math.floor(sinceRaw) : 0
+        const wait = Number.isFinite(waitRaw) ? Math.max(0, Math.min(Math.floor(waitRaw), 25000)) : 25000
+        return service.subscribeUiEvents(since, wait, request.signal)
       }),
     },
     {

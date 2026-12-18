@@ -9,7 +9,21 @@
     "dsh": ">=0.3.0-rc.3"
   },
   "contributes": {
-    "tools": [],
+    "tools": [
+      "remote_workspace_list",
+      "remote_workspace_status",
+      "remote_workspace_open",
+      "remote_workspace_connect",
+      "remote_workspace_disconnect",
+      "remote_workspace_stop_runtime",
+      "remote_plugins_list",
+      "remote_plugin_plan",
+      "remote_plugin_apply",
+      "remote_plugin_sync",
+      "remote_plugin_uninstall",
+      "remote_operation_status",
+      "remote_operation_cancel"
+    ],
     "skills": []
   }
 }

@@ -210,9 +210,14 @@ export interface PlanResult {
   conflictPolicy: ConflictPolicy
   items: PlanItem[]
   warnings: string[]
+  planId: string
+  /** Epoch ms after which the stored plan is rejected and must be regenerated. */
+  expiresAt: number
 }
 
 export interface ApplyRequest {
+  /** Stored plan to execute; when present it owns the machine, plugin selections and conflict policy. */
+  planId?: string
   plugins: PlanSelection[]
   conflictPolicy: ConflictPolicy
 }
@@ -268,6 +273,30 @@ export interface OpenWindowResult {
   machineId: string
   url: string
   localPort: number
+}
+
+export interface UiOpenRemotePayload {
+  machineId: string
+  name: string
+  /** Authenticated local tunnel URL (contains the launch token); only travels over the local /api channel. */
+  url: string
+  localPort: number
+  windowMode: WindowMode
+  workspace?: { id: string; title: string; path: string }
+}
+
+export interface UiEvent {
+  seq: number
+  type: 'open-remote'
+  payload: UiOpenRemotePayload
+  createdAt: number
+  /** Events past this epoch ms are ignored by the client (stale replay after reconnect). */
+  expiresAt: number
+}
+
+export interface UiEventsResponse {
+  cursor: number
+  events: UiEvent[]
 }
 
 export interface LocalPickFile {
