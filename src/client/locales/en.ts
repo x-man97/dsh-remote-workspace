@@ -241,6 +241,12 @@ export const en: Record<keyof typeof zh, string> = {
     'Forward model requests through a reverse tunnel to the local credential proxy (API key first, else DeepSeek account sign-in) and sync third-party models and the default model; credentials stay local and the local DSH must stay running.',
   'settings.credentials.accountUnsupported':
     'Local env injection supports API keys only; use "Local credential proxy" for account sign-in.',
+  'settings.credentials.warn.remoteNative':
+    'Caution: credentials are stored in the remote managed home; they can be read if the remote host is compromised or shared. Prefer a dedicated key you can limit and rotate.',
+  'settings.credentials.warn.localEnv':
+    'Caution: real API keys (including local OPENAI/ANTHROPIC env vars and third-party provider keys) are injected into the remote process environment and can be read and taken by remote processes, plugins and tools. Use only with fully trusted remotes.',
+  'settings.credentials.warn.localProxy':
+    'Caution: real credentials never leave this machine, but while connected any process on the remote that can reach the reverse proxy port can use your DeepSeek/third-party model quota. Use only with trusted hosts and disconnect when done.',
   'settings.credentials.accountNeedsProxy':
     '{provider} local credential: unavailable (only an account sign-in was found and this mode needs an API key; use "Local credential proxy")',
   'settings.credentials.statusLoading': 'Checking local credential…',

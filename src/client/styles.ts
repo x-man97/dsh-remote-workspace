@@ -47,6 +47,7 @@ const CSS = `
 .drw-panel { border: 1px solid var(--drw-border); background: var(--drw-bg); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; }
 .drw-panel-title { font-size: 15px; font-weight: 620; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
 .drw-hint { color: var(--drw-muted); font-size: 12.5px; }
+.drw-warnish { color: var(--drw-warn); font-size: 12.5px; }
 .drw-card { border: 1px solid var(--drw-border); background: var(--drw-bg); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
 .drw-card-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .drw-card-title { font-size: 15px; font-weight: 620; display: flex; align-items: center; gap: 8px; }

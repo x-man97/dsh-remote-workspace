@@ -37,6 +37,12 @@ const CREDENTIAL_HINT_KEY: Record<CredentialMode, I18nKey> = {
   'local-proxy': 'settings.credentials.hint.localProxy',
 }
 
+const CREDENTIAL_WARN_KEY: Record<CredentialMode, I18nKey> = {
+  'remote-native': 'settings.credentials.warn.remoteNative',
+  'local-env': 'settings.credentials.warn.localEnv',
+  'local-proxy': 'settings.credentials.warn.localProxy',
+}
+
 function stateTone(state: MachineState): string {
   if (state === 'connected') return 'ok'
   if (state === 'failed') return 'danger'
@@ -193,10 +199,9 @@ function MachineOptionsFields(props: {
           </>
         )}
         <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[value.credentialMode])}</span>
+        <span className="drw-warnish">{t(CREDENTIAL_WARN_KEY[value.credentialMode])}</span>
         {value.credentialMode === 'local-env' && (
-          <span className="drw-hint" style={{ color: 'var(--drw-warn)' }}>
-            {t('settings.credentials.accountUnsupported')}
-          </span>
+          <span className="drw-warnish">{t('settings.credentials.accountUnsupported')}</span>
         )}
       </div>
 
