@@ -206,6 +206,7 @@ export const en: Record<keyof typeof zh, string> = {
   'opState.running': 'Running…',
   'opState.done': 'Done',
   'opState.error': 'Failed',
+  'opState.retried': 'Retried',
 
   'logs.hint': 'Operation logs show steps and output in real time; history is kept only for this session after the page closes.',
   'logs.empty':
@@ -214,6 +215,10 @@ export const en: Record<keyof typeof zh, string> = {
   'logs.finished': 'Finished {time}',
   'logs.approveBuilds': 'Approve Build Scripts & Retry',
   'logs.approveBuildsRetried': 'Retried',
+  'logs.retriedNote': 'Retried — the follow-up operation log shows the retry result',
+  'logs.delete': 'Delete',
+  'logs.clearAll': 'Delete All',
+  'logs.clearAllConfirm': 'Delete all finished operation logs? (Running operations are kept)',
   'logs.retryNothing': 'Nothing left to retry (the original batch already succeeded)',
   'logs.count': 'Logs ({count})',
   'logs.emptyLogs': '(no logs yet)',

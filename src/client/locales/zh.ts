@@ -204,6 +204,7 @@ export const zh = {
   'opState.running': '执行中…',
   'opState.done': '已完成',
   'opState.error': '失败',
+  'opState.retried': '已重试',
 
   'logs.hint': '操作日志会实时显示步骤与输出；关闭页面后历史仅保留在本次会话内。',
   'logs.empty':
@@ -212,6 +213,10 @@ export const zh = {
   'logs.finished': '结束 {time}',
   'logs.approveBuilds': '批准构建脚本并重试',
   'logs.approveBuildsRetried': '已重试',
+  'logs.retriedNote': '已重试，后续操作日志会显示重试结果',
+  'logs.delete': '删除',
+  'logs.clearAll': '全部删除',
+  'logs.clearAllConfirm': '确定删除全部已结束的操作日志吗？（运行中的操作会保留）',
   'logs.retryNothing': '没有剩余需要重试的插件（原批次均已成功）',
   'logs.count': '日志（{count} 条）',
   'logs.emptyLogs': '（暂无日志）',

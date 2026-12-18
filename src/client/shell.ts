@@ -161,6 +161,40 @@ export async function waitForOperation(opId: string): Promise<OperationSnapshot>
   throw new Error(t('shell.waitTimeout'))
 }
 
+/** Delete one finished operation log entry; running operations are kept. */
+export function removeOperation(opId: string): void {
+  patchWith((current) => {
+    const target = current.operations.find((item) => item.opId === opId)
+    if (target === undefined || target.state === 'running') return {}
+    const operations = current.operations.filter((item) => item.opId !== opId)
+    const approvalRetried = { ...current.approvalRetried }
+    delete approvalRetried[opId]
+    return {
+      operations,
+      operation: current.operation?.opId === opId ? operations[0] : current.operation,
+      approvalRetried,
+    }
+  })
+}
+
+/** Delete all finished operation log entries; running operations are kept. */
+export function clearFinishedOperations(): void {
+  patchWith((current) => {
+    const removed = current.operations.filter((item) => item.state !== 'running')
+    if (removed.length === 0) return {}
+    const removedIds = new Set(removed.map((item) => item.opId))
+    const operations = current.operations.filter((item) => item.state === 'running')
+    const approvalRetried = Object.fromEntries(
+      Object.entries(current.approvalRetried).filter(([opId]) => !removedIds.has(opId)),
+    )
+    const operation =
+      current.operation !== undefined && removedIds.has(current.operation.opId)
+        ? operations[0]
+        : current.operation
+    return { operations, operation, approvalRetried }
+  })
+}
+
 
 export async function connectMachine(machineId: string, wait: boolean): Promise<OperationSnapshot | undefined> {
   const { opId } = await apiPost<{ opId: string }>('/connect', { machineId })

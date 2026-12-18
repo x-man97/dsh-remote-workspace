@@ -103,9 +103,12 @@ const CSS = `
 @keyframes drw-spin { to { transform: rotate(360deg); } }
 .drw-logs-layout { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 14px; align-items: start; }
 .drw-log-list { display: flex; flex-direction: column; gap: 6px; }
-.drw-log-item { text-align: left; border: 1px solid var(--drw-border); background: var(--drw-bg); color: var(--drw-text); border-radius: 10px; padding: 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; font: inherit; }
+.drw-log-item-wrap { position: relative; display: flex; }
+.drw-log-item { flex: 1; min-width: 0; text-align: left; border: 1px solid var(--drw-border); background: var(--drw-bg); color: var(--drw-text); border-radius: 10px; padding: 9px 34px 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; font: inherit; }
 .drw-log-item:hover { background: var(--drw-soft); }
 .drw-log-item[data-active="true"] { border-color: var(--drw-accent); background: var(--drw-accent-soft); }
+.drw-log-item-del { position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; color: var(--drw-muted); border-radius: 6px; cursor: pointer; font-size: 14px; line-height: 1; }
+.drw-log-item-del:hover { background: color-mix(in srgb, var(--drw-danger) 14%, transparent); color: var(--drw-danger); }
 .drw-log-item-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drw-log-item-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--drw-muted); font-size: 11.5px; }
 .drw-log-detail { margin-bottom: 0; }
