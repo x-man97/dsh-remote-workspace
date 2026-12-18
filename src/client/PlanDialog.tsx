@@ -92,7 +92,11 @@ export function PlanDialog(props: {
     setSubmitting(true)
     setSubmitError(undefined)
     try {
-      await props.onApply(props.machineId, { conflictPolicy, plugins: requestPlugins })
+      await props.onApply(props.machineId, {
+        conflictPolicy,
+        plugins: requestPlugins,
+        ...(plan === undefined ? {} : { planId: plan.planId }),
+      })
       props.onToast(t('plan.startedToast'))
       props.onClose()
     } catch (error) {

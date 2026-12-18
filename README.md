@@ -80,6 +80,13 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 - In "tunnel to local network" mode, if WSL has no Node yet, a Node archive is downloaded on the Windows host (built-in sources or the configured Node download source mirror) and uploaded/extracted to serve as relay and managed runtime; everything else is identical to SSH hosts.
 - Only appears on Windows hosts (`process.platform === 'win32'`); WSL2 is recommended.
 
+**Agent tools & slash command** (implementation design: [docs/agent-tools-slash-commands.md](docs/agent-tools-slash-commands.md))
+
+- 13 agent tools registered when the local host composes `tools`: `remote_workspace_list/status/open/connect/disconnect/stop_runtime`, `remote_plugins_list`, `remote_plugin_plan/apply/sync/uninstall`, `remote_operation_status/cancel`. Read-only tools return structured JSON envelopes; write tools request DSH one-shot approval (same gate as `plugin_manager`, `danger-full-access` runs directly, everything else fails closed without approval) and never accept secrets.
+- `/remote-workspace` slash command (no short alias): `list`, `status`, `open`, `connect`, `disconnect`, `stop`, `plugins`, `install`, `sync`, `uninstall`, `apply`, `ops`, `cancel`, `help`. Mutation subcommands first generate a stored plan (10-minute TTL, remote fingerprint check) and return a `planId`; `/remote-workspace apply <planId>` confirms execution, with `--approve-builds` for build-script approval.
+- An `open-remote` UI event (host long-poll `GET /api/dsh-remote-workspace/ui-events`) opens/focuses the remote overlay tab or browser window; the launch token URL only travels over this authenticated local channel, never into tool/command output.
+- A managed remote runtime is launched with `DSH_REMOTE_WORKSPACE_RUNTIME=1`, where the plugin disables its entire control plane.
+
 **Internationalization (Chinese / English)**
 
 - Client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages ship with Chinese and English dictionaries; the client follows "Settings → General → UI language" live and the host localizes output per the `x-drw-locale` request header.
@@ -90,7 +97,6 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 
 ### Not yet implemented (future versions)
 
-- Agent tools (`remote_*`) and the `/remote-workspace` slash command;
 - Baseline hashes for data sync (three-way conflict detection) and a backup history restore page;
 - Native desktop standalone windows (requires a multi-window bridge from DSH Desktop, see design doc 5.2.1);
 - Offline/intranet runtime package upload (`upload` strategy), native Windows remotes (non-WSL), macOS remote verification.
@@ -232,6 +238,13 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 - 「隧道到本地网络」模式下若 WSL 尚无 Node，会在本机下载 Node 压缩包（使用内置源或配置的 Node 下载源镜像）并上传解压作为中继与托管运行时；其余与 SSH 主机完全一致。
 - 仅在 Windows 本机（`process.platform === 'win32'`）出现；推荐 WSL2。
 
+**Agent 工具与 slash 命令**（实现设计见 [docs/agent-tools-slash-commands.md](docs/agent-tools-slash-commands.md)）
+
+- 本地宿主组合了 `tools` 时注册 13 个 agent 工具：`remote_workspace_list/status/open/connect/disconnect/stop_runtime`、`remote_plugins_list`、`remote_plugin_plan/apply/sync/uninstall`、`remote_operation_status/cancel`。只读工具返回结构化 JSON；写工具在审批策略允许时逐次请求 DSH 原生审批（与内置 `plugin_manager` 同级，`danger-full-access` 直接执行，其余模式审批拒绝/不可用即失败且不降级），参数不接受任何密钥。
+- `/remote-workspace` slash 命令（仅全名，不注册短别名）：`list`、`status`、`open`、`connect`、`disconnect`、`stop`、`plugins`、`install`、`sync`、`uninstall`、`apply`、`ops`、`cancel`、`help`。变更类子命令先生成并登记 Plan（10 分钟有效、远端指纹校验），返回 `planId`；再用 `/remote-workspace apply <planId>` 确认执行，`--approve-builds` 用于批准构建脚本。
+- 打开远程窗口通过宿主长轮询 `GET /api/dsh-remote-workspace/ui-events` 推送 `open-remote` 事件（桌面浮层/浏览器窗口）；带启动 token 的 URL 只走该本地鉴权通道，不进入工具/命令输出与日志。
+- 托管远端运行时以 `DSH_REMOTE_WORKSPACE_RUNTIME=1` 启动，该实例内的插件不注册任何控制面（routes/tools/commands）。
+
 **多语言（中 / 英）**
 
 - 客户端界面、设置页、远端标签栏，以及宿主侧操作步骤/日志、计划预览与错误提示均提供中英文词典；客户端跟随「设置 → 通用 → 界面语言」即时切换，宿主侧按请求头 `x-drw-locale` 输出对应语言文案。
@@ -242,7 +255,6 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 
 ### 尚未实现（后续版本）
 
-- agent 工具（`remote_*`）与 `/remote-workspace` slash 命令；
 - 数据同步基线哈希（三方冲突判定）与备份历史恢复页面；
 - 桌面原生独立窗口（需 DSH Desktop 提供多窗口桥，详见设计文档 5.2.1）；
 - 离线/内网上传运行时包（`upload` 策略）、Windows 原生远端（非 WSL）、macOS 远端验证。

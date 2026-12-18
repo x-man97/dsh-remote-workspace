@@ -41,7 +41,7 @@
 
 DSH 没有 `defineTool` 级别的 `write` 标记；审批由工具自己在 `execute` 内请求（内置 `plugin_manager` 即如此，通过 `approveEscalation` 请求 `danger-full-access`）。本插件不新增对 `@deepseek-ai/dsh-sandbox` 的运行时依赖，按同一语义自行实现（`src/host/approval.ts`）：
 
-1. `mode = ctx.get('sandboxPolicy')?.resolve(exec.agent ? { session: exec.agent.session } : {}).mode`（`read-only` / `workspace-write` / `danger-full-access`）。
+1. `mode = ctx.get('sandboxPolicy')?.resolve(exec.agent ? { session: exec.agent.session } : {}).mode`（`read-only` / `workspace-write` / `danger-full-access`）；缺少 `sandboxPolicy` 时按非 `danger-full-access` 处理，继续走审批。
 2. `mode === 'danger-full-access'` → 直接放行。
 3. 否则调用 `approver = ctx.get('approval')`：
    ```ts
@@ -50,7 +50,7 @@ DSH 没有 `defineTool` 级别的 `write` 标记；审批由工具自己在 `exe
      reason: '...', signal: exec.signal,
    })
    ```
-   仅 `outcome === 'allowed-once'` 放行；`rejected` → `APPROVAL_DENIED`；`cancelled` → `APPROVAL_CANCELLED`（若 `exec.signal.aborted` 则抛出取消原因，由工具注册表归类为 `ABORTED`）；`unavailable`、无 `approval` 服务、无 `exec.agent`、或缺少 `sandboxPolicy` 且无法证明是 `danger-full-access` → `APPROVAL_UNAVAILABLE`。
+   仅 `outcome === 'allowed-once'` 放行；`rejected` → `APPROVAL_DENIED`；`cancelled` → `APPROVAL_CANCELLED`（若 `exec.signal.aborted` 则抛出取消原因，由工具注册表归类为 `ABORTED`）；`unavailable`、无 `approval` 服务、无 `exec.agent` → `APPROVAL_UNAVAILABLE`。
 4. 审批策略 `never` 由 `ApprovalService` 在内部确定性拒绝，工具侧无需区分。
 5. 一次工具调用只审批一次，覆盖该调用启动的整个操作（例如 `remote_plugin_apply` 内的安装+重启）；构建脚本另有显式 `approvedBuilds` 门槛（§5.4）。
 
@@ -243,7 +243,7 @@ interface PlanRecord {
   ```
   业务失败（未知机器、未连接、Plan 过期/陈旧、审批拒绝、操作进行中等）返回 `ok:false`，不抛出；参数 schema 校验失败、内部异常由 DSH 处理；`exec.signal` 已中止时抛 `exec.signal.reason`/`AbortError`，由工具注册表归类为 `ABORTED`。
 - **错误码**：复用现有 `UNKNOWN_MACHINE`、`NOT_CONNECTED`、`UNKNOWN_OPERATION`、`BUILD_APPROVAL_REQUIRED`、`ABORTED` 等；新增 `AMBIGUOUS_MACHINE`、`UNKNOWN_PLUGIN`、`INVALID_ARGUMENT`、`OPERATION_IN_PROGRESS`、`PLAN_NOT_FOUND`、`PLAN_EXPIRED`、`PLAN_STALE`、`PLAN_MISMATCH`、`INVALID_APPROVED_BUILDS`、`APPROVAL_DENIED`、`APPROVAL_CANCELLED`、`APPROVAL_UNAVAILABLE`、`UI_EVENT_UNAVAILABLE`。`message` 使用本地宿主语言（zh/en），`code` 稳定英文。
-- **等待语义**：长操作的工具有可选 `waitMs`（默认 15000，范围 1000–120000）：启动操作后最多等待该时长；完成返回最终快照，未完成返回 `{ opId, state: 'running', ... }`，调用方再用 `remote_operation_status` 或 `remote_operation_cancel`。`exec.signal` 中止只停止等待，**不取消后台操作**（显式取消用 `remote_operation_cancel`）。
+- **等待语义**：长操作的工具有可选 `waitMs`（默认 15000，范围 0–120000，0 表示只启动不等待）：启动操作后最多等待该时长；完成返回最终快照，未完成返回 `{ opId, state: 'running', ... }`，调用方再用 `remote_operation_status` 或 `remote_operation_cancel`。`exec.signal` 中止只停止等待，**不取消后台操作**（显式取消用 `remote_operation_cancel`）。
 - **输出裁剪**：日志尾部最多 50 行/8 KiB；Plan 中的 `configEntries[].yaml` 每条截断 2 KiB、总量 32 KiB，超出附 `truncated: true`；插件列表默认 `limit=50`（上限 200）并返回 `total`/`nextOffset`。
 - **审批**：写工具在 `execute` 最前面调用 `requireWriteApproval(ctx, exec, { reason })`（§2.2）；拒绝/不可用返回 `ok:false` 错误码（`APPROVAL_DENIED`/`APPROVAL_CANCELLED`/`APPROVAL_UNAVAILABLE`），不启动任何操作。
 - **卡片**：每个工具提供 `presentCall`：读工具 `kind: 'read'`，其余 `kind: 'other'`，`title` 用简短英文短语。

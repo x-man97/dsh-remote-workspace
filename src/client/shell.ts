@@ -1,11 +1,16 @@
 import type {
+  ApiResult,
   ApplyRequest,
   MachineInfo,
   MachineStatus,
   OperationSnapshot,
   OpenWindowResult,
+  UiEvent,
+  UiEventsResponse,
+  UiOpenRemotePayload,
   WindowMode,
 } from '../shared/types'
+import { ROUTE_PREFIX } from '../shared/types'
 import { apiGet, apiPost } from './api'
 import { t } from './i18n'
 import type { RemoteTab, TabStatus } from './RemoteWindow'
@@ -382,6 +387,121 @@ export async function stopRuntimeForTab(tab: RemoteTab): Promise<void> {
   stopMachineRuntime(tab.machineId)
 }
 
+// ── host → local UI events (long poll) ───────────────────────────────────
+
+let uiEventsRefs = 0
+let uiEventsStopped = true
+let uiEventsCursor = 0
+let uiEventsAbort: AbortController | undefined
+
+async function showOverlayRemoteUrl(machine: { id: string; name: string }, url: string): Promise<void> {
+  const bridge = desktopBridge()
+  const existing = state.tabs.find((item) => item.machineId === machine.id)
+  if (existing !== undefined) {
+    patchWith((s) => ({
+      tabs: s.tabs.map((item) => (item.id === existing.id ? { ...item, url, title: machine.name } : item)),
+      activeTabId: existing.id,
+      overlayVisible: true,
+      refreshTick: s.refreshTick + 1,
+    }))
+    return
+  }
+  const leaseResult = (await bridge?.acquire?.(`dsh-remote-workspace:${machine.id}`)) ?? {}
+  const tabId = `rt-${machine.id}`
+  const newTab: RemoteTab = {
+    id: tabId,
+    machineId: machine.id,
+    machineName: machine.name,
+    title: machine.name,
+    url,
+    ...(typeof leaseResult.lease === 'string' ? { lease: leaseResult.lease } : {}),
+    ...(typeof leaseResult.partition === 'string' ? { partition: leaseResult.partition } : {}),
+  }
+  patchWith((s) => ({
+    tabs: [...s.tabs.filter((item) => item.machineId !== machine.id), newTab],
+    activeTabId: tabId,
+    overlayVisible: true,
+    refreshTick: s.refreshTick + 1,
+  }))
+}
+
+async function handleOpenRemotePayload(payload: UiOpenRemotePayload): Promise<void> {
+  const bridge = desktopBridge()
+  const useOverlay =
+    (payload.windowMode === 'auto' || payload.windowMode === 'overlay') &&
+    bridge !== undefined &&
+    typeof bridge.acquire === 'function'
+  try {
+    if (useOverlay) {
+      await showOverlayRemoteUrl({ id: payload.machineId, name: payload.name }, payload.url)
+      return
+    }
+    patchWith((s) => ({
+      externalUrls: { ...s.externalUrls, [payload.machineId]: payload.url },
+      refreshTick: s.refreshTick + 1,
+    }))
+    let opened: Window | null = null
+    try {
+      opened = window.open(payload.url, '_blank', 'noopener')
+    } catch {
+      opened = null
+    }
+    if (opened === null) shellToast(t('shell.popupBlocked'))
+    else shellToast(t('shell.openedInBrowser'))
+  } catch (error) {
+    shellToast(t('shell.openFailed', { message: messageOf(error) }))
+  }
+}
+
+async function pumpUiEvents(): Promise<void> {
+  while (!uiEventsStopped) {
+    const controller = new AbortController()
+    uiEventsAbort = controller
+    try {
+      const response = await fetch(`${ROUTE_PREFIX}/ui-events?since=${uiEventsCursor}&wait=20000`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        await sleep(1500)
+        continue
+      }
+      const parsed = (await response.json()) as ApiResult<UiEventsResponse>
+      if (!parsed.ok) {
+        await sleep(1500)
+        continue
+      }
+      if (parsed.value.cursor > uiEventsCursor) uiEventsCursor = parsed.value.cursor
+      for (const event of parsed.value.events) {
+        if (event.type !== 'open-remote') continue
+        if (event.seq <= 0 || event.expiresAt <= Date.now()) continue
+        await handleOpenRemotePayload(event.payload)
+      }
+    } catch {
+      if (uiEventsStopped) return
+      await sleep(1500)
+    }
+  }
+}
+
+/** Start (ref-counted) the host event long poll; mount once from the root-scoped shell. */
+export function startUiEventStream(): () => void {
+  uiEventsRefs += 1
+  if (uiEventsRefs === 1) {
+    uiEventsStopped = false
+    void pumpUiEvents()
+  }
+  return () => {
+    uiEventsRefs = Math.max(0, uiEventsRefs - 1)
+    if (uiEventsRefs === 0) {
+      uiEventsStopped = true
+      uiEventsAbort?.abort()
+      uiEventsAbort = undefined
+    }
+  }
+}
+
 export async function openRemote(
   machine: MachineInfo & { status?: MachineStatus },
   windowMode: WindowMode,
@@ -446,23 +566,7 @@ export async function openRemote(
       }))
       return
     }
-    const leaseResult = (await bridge.acquire!(`dsh-remote-workspace:${machine.id}`)) ?? {}
-    const tabId = `rt-${machine.id}`
-    const newTab: RemoteTab = {
-      id: tabId,
-      machineId: machine.id,
-      machineName: machine.name,
-      title: machine.name,
-      url: result.url,
-      ...(typeof leaseResult.lease === 'string' ? { lease: leaseResult.lease } : {}),
-      ...(typeof leaseResult.partition === 'string' ? { partition: leaseResult.partition } : {}),
-    }
-    patchWith((s) => ({
-      tabs: [...s.tabs.filter((item) => item.machineId !== machine.id), newTab],
-      activeTabId: tabId,
-      overlayVisible: true,
-      refreshTick: s.refreshTick + 1,
-    }))
+    await showOverlayRemoteUrl({ id: machine.id, name: machine.name }, result.url)
   } catch (error) {
     placeholder?.close()
     shellToast(t('shell.openFailed', { message: messageOf(error) }))

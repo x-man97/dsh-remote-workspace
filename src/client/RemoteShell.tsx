@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactElement } from 'react'
+import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
 
 import { RemoteWindow } from './RemoteWindow'
 import {
@@ -9,6 +9,7 @@ import {
   selectLocalTab,
   selectShellTab,
   setTabStatus,
+  startUiEventStream,
   stopRuntimeForTab,
   subscribeShell,
 } from './shell'
@@ -20,6 +21,7 @@ import {
  */
 export function RemoteShell(): ReactElement {
   const shell = useSyncExternalStore(subscribeShell, getShellState)
+  useEffect(() => startUiEventStream(), [])
   return (
     <>
       <RemoteWindow

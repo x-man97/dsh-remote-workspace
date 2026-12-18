@@ -22,11 +22,14 @@ import type {
   PlanItem,
   PlanRequest,
   PlanResult,
+  PlanSelection,
   PluginRow,
   RemoteBundleInfo,
   RemotePluginsView,
   Settings,
   RemoteWorkspaceInfo,
+  UiEventsResponse,
+  WindowMode,
 } from '../shared/types.js'
 import { DEFAULT_CREDENTIAL_MODE } from '../shared/types.js'
 import {
@@ -49,9 +52,10 @@ import {
   type LocalModelProvider,
 } from './model-providers.js'
 import type { HostLocale, HostMessageKey, Translator } from './i18n.js'
-import { OperationManager, type OperationHandle } from './operations.js'
+import { OperationManager, type OperationHandle, type WaitForOperationOptions } from './operations.js'
 import type { HostPaths } from './paths.js'
 import { resolveHostPaths } from './paths.js'
+import { computePlanFingerprint, PlanStore, type PlanRecord } from './plans.js'
 import { listLocalBundles } from './plugins/local.js'
 import { buildPluginRows, normalizeRemoteBundles } from './plugins/remote.js'
 import { RemoteApi, RemoteApiError } from './remote-api/client.js'
@@ -79,6 +83,7 @@ import { allocateLocalPort, Tunnel } from './tunnel/forward.js'
 import { RemoteProxyTunnel } from './tunnel/proxy-tunnel.js'
 import { ReverseForward } from './tunnel/reverse.js'
 import { errorMessage, randomId, shq } from './util.js'
+import { UiEventBus } from './ui-events.js'
 import { listWslDistros } from './wsl/distros.js'
 import { WslTransport } from './wsl/transport.js'
 
@@ -105,6 +110,49 @@ interface MachineSession {
 
 export interface ApplyExtras {
   autoApproveBuilds?: boolean
+  /** Build-script names the user explicitly approved; must cover every pending build script. */
+  approvedBuilds?: string[]
+  /** Stored plan this operation was started from (recorded in the snapshot result). */
+  planId?: string
+}
+
+export interface PluginPlanInput {
+  name: string
+  action?: 'auto' | PlanSelection['action']
+  syncConfig?: boolean
+  syncData?: boolean
+}
+
+export interface OpenConnectedResult {
+  machineId: string
+  name: string
+  state: 'connected' | 'connecting' | 'failed'
+  windowMode: WindowMode
+  delivered: boolean
+  url?: string
+  localPort?: number
+  remotePort?: number
+  runtimeVersion?: string
+  opId?: string
+  error?: string
+  errorCode?: string
+  workspace?: { id: string; title: string; path: string }
+}
+
+function normalizeApprovedBuilds(raw: unknown, t: Translator): string[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) {
+    throw new ServiceError('INVALID_APPROVED_BUILDS', t('error.invalidApprovedBuilds', { names: String(raw) }))
+  }
+  const names: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string' || item.trim() === '') {
+      throw new ServiceError('INVALID_APPROVED_BUILDS', t('error.invalidApprovedBuilds', { names: String(item) }))
+    }
+    const name = item.trim()
+    if (!names.includes(name)) names.push(name)
+  }
+  return names
 }
 
 const LOCAL_ENV_KEYS = [
@@ -165,6 +213,8 @@ export class RemoteWorkspaceService {
   readonly paths: HostPaths
   private readonly store: LocalStore
   private readonly ops = new OperationManager()
+  private readonly plans = new PlanStore()
+  private readonly uiEvents = new UiEventBus()
   private readonly sessions = new Map<string, MachineSession>()
   private readonly ctx: any
 
@@ -305,6 +355,36 @@ export class RemoteWorkspaceService {
     const machine = this.listMachines().find((item) => item.id === machineId)
     if (machine === undefined) throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: machineId }))
     return machine
+  }
+
+  /** Resolve a user/model supplied machine reference: exact id, exact name, then case-insensitive name/distro. */
+  resolveMachineRef(ref: string, t: Translator): MachineInfo {
+    const raw = (ref ?? '').trim()
+    if (raw === '') throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'machine' }))
+    const machines = this.listMachines()
+    const byId = machines.find((machine) => machine.id === raw)
+    if (byId !== undefined) return byId
+    const exactName = machines.filter((machine) => machine.name === raw)
+    if (exactName.length === 1) return exactName[0]!
+    if (exactName.length > 1) throw this.ambiguousMachine(raw, exactName, t)
+    const lower = raw.toLowerCase()
+    const folded = machines.filter(
+      (machine) =>
+        machine.name.toLowerCase() === lower ||
+        (machine.source === 'wsl' && (machine.distro ?? '').toLowerCase() === lower),
+    )
+    if (folded.length === 1) return folded[0]!
+    if (folded.length > 1) throw this.ambiguousMachine(raw, folded, t)
+    throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: raw }))
+  }
+
+  private ambiguousMachine(ref: string, candidates: MachineInfo[], t: Translator): ServiceError {
+    const labels = candidates.map((machine) => `${machine.id} (${machine.name})`).join(', ')
+    return new ServiceError(
+      'AMBIGUOUS_MACHINE',
+      t('error.ambiguousMachine', { ref, candidates: labels }),
+      { candidates: candidates.map((machine) => ({ id: machine.id, name: machine.name })) },
+    )
   }
 
   addManualMachine(
@@ -592,6 +672,49 @@ export class RemoteWorkspaceService {
     return op
   }
 
+  listOperations(): OperationSnapshot[] {
+    return this.ops.list()
+  }
+
+  /** Wait for an operation to settle; the timeout/signal only stop waiting, never change the operation. */
+  async waitForOperation(
+    opId: string,
+    options: WaitForOperationOptions,
+    t: Translator,
+  ): Promise<OperationSnapshot> {
+    const op = this.ops.get(opId)
+    if (op === undefined) throw new ServiceError('UNKNOWN_OPERATION', t('error.unknownOperation', { id: opId }))
+    return this.ops.waitFor(opId, options)
+  }
+
+  /** Cancel a running operation: connect aborts and tears down; apply/stop unwind at the next checkpoint. */
+  cancelOperation(opId: string, t: Translator): { cancelled: boolean; snapshot?: OperationSnapshot } {
+    const snapshot = this.ops.get(opId)
+    if (snapshot === undefined) throw new ServiceError('UNKNOWN_OPERATION', t('error.unknownOperation', { id: opId }))
+    if (snapshot.state !== 'running') return { cancelled: false, snapshot }
+    if (snapshot.kind === 'connect' && snapshot.machineId !== undefined) {
+      const cancelled = this.abortConnect(snapshot.machineId, t)
+      return { cancelled, snapshot }
+    }
+    const cancelled = this.ops.abort(opId, t('op.cancel.aborted'))
+    return { cancelled, snapshot }
+  }
+
+  /** Reject starting a mutating operation while another operation is still running for the same machine. */
+  private assertNoRunningOp(machine: MachineInfo, t: Translator): void {
+    const running = this.ops.findRunningForMachine(machine.id)
+    if (running === undefined) return
+    throw new ServiceError(
+      'OPERATION_IN_PROGRESS',
+      t('error.operationInProgress', { name: machine.name, opId: running.opId }),
+      { opId: running.opId },
+    )
+  }
+
+  subscribeUiEvents(since: number, waitMs: number, signal?: AbortSignal): Promise<UiEventsResponse> {
+    return this.uiEvents.subscribe(since, waitMs, signal)
+  }
+
   // ── connection lifecycle ───────────────────────────────────────────────
 
   private credentialEnv(mode: CredentialMode): Record<string, string> {
@@ -861,6 +984,8 @@ export class RemoteWorkspaceService {
           }),
       ...(proxyPort === undefined ? {} : this.proxyEnv(proxyPort)),
       ...(cfg.npmRegistry === '' ? {} : { npm_config_registry: cfg.npmRegistry }),
+      // Marks the managed remote runtime so a manually installed copy of this plugin disables its control plane.
+      DSH_REMOTE_WORKSPACE_RUNTIME: '1',
     }
   }
 
@@ -1247,6 +1372,7 @@ export class RemoteWorkspaceService {
 
   connect(machineId: string, t: Translator): string {
     const machine = this.resolveMachine(machineId, t)
+    this.assertNoRunningOp(machine, t)
     return this.ops.start(
       'connect',
       t('op.connect', { name: machine.name }),
@@ -1282,6 +1408,7 @@ export class RemoteWorkspaceService {
 
   stopRuntime(machineId: string, t: Translator): string {
     const machine = this.resolveMachine(machineId, t)
+    this.assertNoRunningOp(machine, t)
     return this.ops.start(
       'stop',
       t('op.stop', { name: machine.name }),
@@ -1332,6 +1459,166 @@ export class RemoteWorkspaceService {
       machineId,
       url: `${session.tunnel.origin}/?token=${encodeURIComponent(session.run.token)}`,
       localPort: session.tunnel.localPort,
+    }
+  }
+
+  private isConnected(machineId: string): boolean {
+    const session = this.sessions.get(machineId)
+    return (
+      session !== undefined &&
+      session.status.state === 'connected' &&
+      session.transport !== undefined &&
+      !session.transport.isClosed &&
+      session.tunnel !== undefined &&
+      session.api !== undefined &&
+      session.run !== undefined
+    )
+  }
+
+  private async resolveOpenWorkspace(
+    machineId: string,
+    ref: string | undefined,
+    t: Translator,
+  ): Promise<{ id: string; title: string; path: string } | undefined> {
+    if (ref === undefined || ref.trim() === '') return undefined
+    const wanted = ref.trim()
+    const list = await this.getRemoteWorkspaces(machineId, t)
+    const exact = list.filter((item) => item.id === wanted || item.title === wanted || item.path === wanted)
+    const matches =
+      exact.length > 0
+        ? exact
+        : list.filter(
+            (item) =>
+              item.title.toLowerCase() === wanted.toLowerCase() || item.id.toLowerCase() === wanted.toLowerCase(),
+          )
+    if (matches.length === 1) {
+      const found = matches[0]!
+      return { id: found.id, title: found.title, path: found.path }
+    }
+    if (matches.length > 1) {
+      throw new ServiceError(
+        'AMBIGUOUS_WORKSPACE',
+        t('error.ambiguousWorkspace', {
+          ref: wanted,
+          candidates: matches.map((item) => `${item.id} (${item.title})`).join(', '),
+        }),
+        { candidates: matches.map((item) => ({ id: item.id, title: item.title, path: item.path })) },
+      )
+    }
+    throw new ServiceError('UNKNOWN_WORKSPACE', t('error.unknownWorkspace', { ref: wanted }), {
+      available: list.map((item) => ({ id: item.id, title: item.title, path: item.path })),
+    })
+  }
+
+  /** Publish an open-remote event with the authenticated tunnel URL; never logged or persisted. */
+  private async publishOpenEvent(
+    machine: MachineInfo,
+    workspace: { id: string; title: string; path: string } | undefined,
+    t: Translator,
+  ): Promise<{ delivered: boolean; localPort: number; remotePort?: number; runtimeVersion?: string }> {
+    const opened = await this.openWindow(machine.id, t)
+    const status = this.getMachineStatus(machine.id)
+    const windowMode = this.getSettings().windowMode
+    const { delivered } = this.uiEvents.publish({
+      machineId: machine.id,
+      name: machine.name,
+      url: opened.url,
+      localPort: opened.localPort,
+      windowMode,
+      ...(workspace === undefined ? {} : { workspace }),
+    })
+    return {
+      delivered,
+      localPort: opened.localPort,
+      ...(status.remotePort === undefined ? {} : { remotePort: status.remotePort }),
+      ...(status.runtimeVersion === undefined ? {} : { runtimeVersion: status.runtimeVersion }),
+    }
+  }
+
+  /**
+   * Ensure the machine is connected and request the local UI to open its remote window.
+   * When not connected, starts (or reuses) a connect operation; the caller is responsible
+   * for any write approval before calling this.
+   */
+  async openWhenConnected(
+    machineId: string,
+    options: { workspace?: string; waitMs?: number; signal?: AbortSignal },
+    t: Translator,
+  ): Promise<OpenConnectedResult> {
+    const machine = this.resolveMachine(machineId, t)
+    const windowMode = this.getSettings().windowMode
+    const waitMs = options.waitMs === undefined ? 15000 : Math.max(0, Math.min(options.waitMs, 120000))
+
+    if (this.isConnected(machineId)) {
+      const workspace = await this.resolveOpenWorkspace(machineId, options.workspace, t)
+      const opened = await this.publishOpenEvent(machine, workspace, t)
+      return {
+        machineId,
+        name: machine.name,
+        state: 'connected',
+        windowMode,
+        delivered: opened.delivered,
+        url: `http://127.0.0.1:${opened.localPort}/`,
+        localPort: opened.localPort,
+        ...(opened.remotePort === undefined ? {} : { remotePort: opened.remotePort }),
+        ...(opened.runtimeVersion === undefined ? {} : { runtimeVersion: opened.runtimeVersion }),
+        ...(workspace === undefined ? {} : { workspace }),
+      }
+    }
+
+    let opId = this.ops.findRunning('connect', machineId)
+    if (opId === undefined) opId = this.connect(machineId, t)
+
+    const openLater = (snap: OperationSnapshot): void => {
+      if (snap.state !== 'done') return
+      void (async () => {
+        try {
+          const workspace = await this.resolveOpenWorkspace(machineId, options.workspace, t)
+          await this.publishOpenEvent(machine, workspace, t)
+        } catch {
+          // Best-effort background open: nothing to report to the original caller anymore.
+        }
+      })()
+    }
+
+    if (waitMs === 0) {
+      if (options.signal?.aborted !== true) void this.ops.waitFor(opId).then(openLater)
+      return { machineId, name: machine.name, state: 'connecting', windowMode, delivered: false, opId }
+    }
+
+    const snap = await this.ops.waitFor(opId, {
+      timeoutMs: waitMs,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    })
+    if (snap.state === 'error') {
+      return {
+        machineId,
+        name: machine.name,
+        state: 'failed',
+        windowMode,
+        delivered: false,
+        opId,
+        ...(snap.error === undefined ? {} : { error: snap.error }),
+        ...(snap.errorCode === undefined ? {} : { errorCode: snap.errorCode }),
+      }
+    }
+    if (snap.state === 'running') {
+      if (options.signal?.aborted !== true) void this.ops.waitFor(opId).then(openLater)
+      return { machineId, name: machine.name, state: 'connecting', windowMode, delivered: false, opId }
+    }
+    const workspace = await this.resolveOpenWorkspace(machineId, options.workspace, t)
+    const opened = await this.publishOpenEvent(machine, workspace, t)
+    return {
+      machineId,
+      name: machine.name,
+      state: 'connected',
+      windowMode,
+      delivered: opened.delivered,
+      url: `http://127.0.0.1:${opened.localPort}/`,
+      localPort: opened.localPort,
+      ...(opened.remotePort === undefined ? {} : { remotePort: opened.remotePort }),
+      ...(opened.runtimeVersion === undefined ? {} : { runtimeVersion: opened.runtimeVersion }),
+      ...(workspace === undefined ? {} : { workspace }),
     }
   }
 
@@ -1461,11 +1748,99 @@ export class RemoteWorkspaceService {
       }
       items.push(item)
     }
-    return { machineId, conflictPolicy: request.conflictPolicy, items, warnings }
+    const fingerprint = computePlanFingerprint(remote, this.machineConfigFor(machineId))
+    const record = this.plans.create(
+      machineId,
+      request,
+      { machineId, conflictPolicy: request.conflictPolicy, items, warnings },
+      fingerprint,
+    )
+    return record.result
+  }
+
+  /** Plan plugin actions from compact specs: resolves names against local bundles and infers `auto` actions. */
+  async createPluginPlan(
+    machineId: string,
+    inputs: PluginPlanInput[],
+    options: { conflictPolicy?: ConflictPolicy } | undefined,
+    t: Translator,
+  ): Promise<PlanResult> {
+    const view = await this.getRemotePluginsView(machineId, t)
+    const rowsByName = new Map(view.rows.map((row) => [row.name, row]))
+    const settings = this.getSettings()
+    const plugins: PlanSelection[] = []
+    for (const input of inputs) {
+      const name = typeof input.name === 'string' ? input.name.trim() : ''
+      if (name === '') throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'plugin name' }))
+      const row = rowsByName.get(name)
+      if (row === undefined || row.local === undefined) {
+        throw new ServiceError('UNKNOWN_PLUGIN', t('error.unknownPlugin', { name }), { name })
+      }
+      let action: PlanSelection['action']
+      if (input.action !== undefined && input.action !== 'auto') {
+        if (
+          input.action !== 'install' &&
+          input.action !== 'update' &&
+          input.action !== 'sync' &&
+          input.action !== 'uninstall'
+        ) {
+          throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: `action=${String(input.action)}` }))
+        }
+        action = input.action
+      } else if (row.status === 'not-installed') action = 'install'
+      else if (row.status === 'version-mismatch') action = 'update'
+      else action = 'sync'
+      const syncConfig = action === 'uninstall' ? false : (input.syncConfig ?? settings.defaultSyncConfig)
+      const syncData = action === 'uninstall' ? false : (input.syncData ?? settings.defaultSyncData)
+      plugins.push({ name, action, syncConfig, syncData })
+    }
+    const conflictPolicy: ConflictPolicy = options?.conflictPolicy ?? settings.defaultConflictPolicy
+    return this.plan(machineId, { conflictPolicy, plugins }, t)
+  }
+
+  private requirePlan(planId: string, t: Translator): PlanRecord {
+    const record = this.plans.get(planId)
+    if (record === undefined) throw new ServiceError('PLAN_NOT_FOUND', t('error.planNotFound', { id: planId }))
+    if (record.expiresAt <= now()) {
+      throw new ServiceError('PLAN_EXPIRED', t('error.planExpired'), { expiresAt: record.expiresAt, planId })
+    }
+    return record
+  }
+
+  /** Execute a stored plan after revalidating TTL and the remote state fingerprint. */
+  async applyPlan(planId: string, extras: ApplyExtras, t: Translator): Promise<string> {
+    const record = this.requirePlan(planId, t)
+    const session = this.requireSession(record.machineId, t)
+    const remote = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
+    const fingerprint = computePlanFingerprint(remote, this.machineConfigFor(record.machineId))
+    if (fingerprint !== record.fingerprint) throw new ServiceError('PLAN_STALE', t('error.planStale'), { planId })
+    const approvedBuilds = normalizeApprovedBuilds(extras.approvedBuilds, t)
+    return this.startApplyOperation(
+      record.machineId,
+      record.request,
+      {
+        ...extras,
+        ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
+        planId: record.planId,
+      },
+      t,
+    )
   }
 
   apply(machineId: string, request: ApplyRequest, extras: ApplyExtras, t: Translator): string {
     const machine = this.resolveMachine(machineId, t)
+    return this.startApplyOperation(machineId, request, extras, t, machine)
+  }
+
+  private startApplyOperation(
+    machineId: string,
+    request: ApplyRequest,
+    extras: ApplyExtras,
+    t: Translator,
+    resolvedMachine?: MachineInfo,
+  ): string {
+    const machine = resolvedMachine ?? this.resolveMachine(machineId, t)
+    this.assertNoRunningOp(machine, t)
     return this.ops.start(
       'apply',
       t('op.apply', { name: machine.name }),
@@ -1475,7 +1850,22 @@ export class RemoteWorkspaceService {
         const errors: string[] = []
         const done: string[] = []
         let approvalRequired = false
+        let failureCode: string | undefined
+        let pendingBuilds: string[] = []
+        const baseResult = (): Record<string, unknown> => ({
+          applied: done,
+          request,
+          ...(extras.planId === undefined ? {} : { planId: extras.planId }),
+        })
+        const approval: { autoApproveBuilds?: boolean; approvedBuilds?: string[] } = {
+          ...(extras.autoApproveBuilds === undefined ? {} : { autoApproveBuilds: extras.autoApproveBuilds }),
+          ...(extras.approvedBuilds === undefined ? {} : { approvedBuilds: extras.approvedBuilds }),
+        }
         for (const selection of request.plugins) {
+          if (handle.signal.aborted === true) {
+            handle.setResult(baseResult())
+            throw new ServiceError('ABORTED', t('apply.error.aborted'))
+          }
           const actions = {
             install: t('action.install'),
             update: t('action.update'),
@@ -1497,10 +1887,10 @@ export class RemoteWorkspaceService {
                 if (remoteBundles.some((bundle) => bundle.name === selection.name)) {
                   await this.uninstallRemotePlugin(session, selection.name, handle, t)
                 }
-                await this.installRemotePlugin(session, selection.name, handle, extras.autoApproveBuilds === true, t)
+                await this.installRemotePlugin(session, selection.name, handle, approval, t)
                 details.push(t('apply.detail.updated'))
               } else if (selection.action === 'install') {
-                await this.installRemotePlugin(session, selection.name, handle, extras.autoApproveBuilds === true, t)
+                await this.installRemotePlugin(session, selection.name, handle, approval, t)
                 details.push(t('apply.detail.installed'))
               }
               if (selection.syncConfig) {
@@ -1557,7 +1947,17 @@ export class RemoteWorkspaceService {
             done.push(selection.name)
           } catch (error) {
             const message = errorMessage(error)
-            if (error instanceof ServiceError && error.code === 'BUILD_APPROVAL_REQUIRED') approvalRequired = true
+            if (error instanceof ServiceError) {
+              if (error.code === 'BUILD_APPROVAL_REQUIRED') {
+                approvalRequired = true
+                const detail = error.detail as { pendingBuilds?: unknown } | undefined
+                if (Array.isArray(detail?.pendingBuilds)) {
+                  pendingBuilds = detail.pendingBuilds.filter((item): item is string => typeof item === 'string')
+                }
+              } else if (error.code === 'INVALID_APPROVED_BUILDS' && failureCode === undefined) {
+                failureCode = error.code
+              }
+            }
             handle.step(stepId, 'error', message)
             handle.log(t('apply.log.itemFailed', { name: selection.name, message }))
             errors.push(t('apply.itemError', { name: selection.name, message }))
@@ -1565,13 +1965,17 @@ export class RemoteWorkspaceService {
         }
         if (errors.length > 0) {
           // Keep the request and the plugins already applied so an approval retry only handles the rest.
-          handle.setResult({ applied: done, request })
+          handle.setResult({
+            ...baseResult(),
+            ...(pendingBuilds.length > 0 ? { pendingBuilds } : {}),
+          })
           throw new ServiceError(
-            approvalRequired ? 'BUILD_APPROVAL_REQUIRED' : 'APPLY_FAILED',
+            approvalRequired ? 'BUILD_APPROVAL_REQUIRED' : (failureCode ?? 'APPLY_FAILED'),
             errors.join(t('sep.semicolon')),
+            { pendingBuilds, applied: done, request, ...(extras.planId === undefined ? {} : { planId: extras.planId }) },
           )
         }
-        return { applied: done }
+        return baseResult()
       },
       t,
     )
@@ -1636,7 +2040,7 @@ export class RemoteWorkspaceService {
     session: MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
     name: string,
     handle: OperationHandle,
-    autoApproveBuilds: boolean,
+    approval: { autoApproveBuilds?: boolean; approvedBuilds?: string[] },
     t: Translator,
   ): Promise<void> {
     const cfg = session.installConfig ?? this.machineConfigFor(session.status.machineId)
@@ -1675,19 +2079,37 @@ export class RemoteWorkspaceService {
     const baseOptions: Record<string, unknown> = { requestId: randomUUID(), saveExact: true, enabled: true }
     let result = await session.api.installBundle(spec, baseOptions, t)
     if (result?.application === 'failed' && Array.isArray(result.pendingBuilds) && result.pendingBuilds.length > 0) {
-      if (!autoApproveBuilds) {
+      const pending: string[] = result.pendingBuilds.filter(
+        (item: unknown): item is string => typeof item === 'string',
+      )
+      let approved: string[] | undefined
+      if (approval.autoApproveBuilds === true) {
+        approved = pending
+      } else if (approval.approvedBuilds !== undefined) {
+        const unknown = approval.approvedBuilds.filter((item) => !pending.includes(item))
+        if (unknown.length > 0) {
+          throw new ServiceError(
+            'INVALID_APPROVED_BUILDS',
+            t('error.invalidApprovedBuilds', { names: unknown.join(', ') }),
+            { pendingBuilds: pending, unknown },
+          )
+        }
+        if (pending.every((item) => approval.approvedBuilds!.includes(item))) approved = pending
+      }
+      if (approved === undefined) {
         throw new ServiceError(
           'BUILD_APPROVAL_REQUIRED',
-          t('install.error.buildApproval', { builds: result.pendingBuilds.join(', ') }),
+          t('install.error.buildApproval', { builds: pending.join(', ') }),
+          { pendingBuilds: pending },
         )
       }
-      handle.log(t('install.log.buildApproved', { builds: result.pendingBuilds.join(', ') }))
+      handle.log(t('install.log.buildApproved', { builds: approved.join(', ') }))
       result = await session.api.installBundle(
         spec,
         {
           ...baseOptions,
           requestId: randomUUID(),
-          approvedBuilds: result.pendingBuilds,
+          approvedBuilds: approved,
         },
         t,
       )
