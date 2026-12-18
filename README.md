@@ -12,7 +12,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 ### Requirements
 
 - Local DSH `>= 0.3.0-rc.3` (Desktop or Web profile; Desktop recommended for the overlay multi-tab window).
-- Remote host: Linux or macOS reachable over SSH. On a Windows local host, local WSL distributions are discovered automatically (experimental, no sshd needed).
+- Remote host: Linux or macOS reachable over SSH. On a Windows local host, local WSL distributions are discovered automatically (no sshd needed).
 - Development: Node.js `>= 22`.
 
 ### Quick start
@@ -71,7 +71,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 - Default model sync: in `local-env` / `local-proxy` modes the local `agent-default-model` selection (provider, model, `reasoningEffort`) is mirrored into the remote managed profile; the `deepseek-account` route is mapped to `deepseek-official` (the route that carries the injected credential). Switching back to `remote-native` restores the remote's own selection.
 - Switching the credential mode restarts the remote runtime on the next connect to apply it.
 
-**WSL remotes (Windows host, experimental)**
+**WSL remotes (Windows host)**
 
 - WSL distributions are discovered via `wsl.exe --list --quiet` and listed as `WSL · <distro>` hosts — no sshd needed inside WSL.
 - The transport runs a POSIX shell inside the distro via `wsl.exe -d <distro> -- sh -s`; file read/write/backup/sync go through the shell + base64. The managed root stays at `~/.dsh-remote-workspace/` inside the distro.
@@ -164,7 +164,7 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 ### 环境要求
 
 - 本地 DSH `>= 0.3.0-rc.3`（Desktop 或 Web profile；桌面端推荐，用于浮层多标签窗口）。
-- 远端主机：可通过 SSH 访问的 Linux 或 macOS；Windows 本机会自动发现本机 WSL 分发版（实验性，无需 sshd）。
+- 远端主机：可通过 SSH 访问的 Linux 或 macOS；Windows 本机会自动发现本机 WSL 分发版（无需 sshd）。
 - 开发：Node.js `>= 22`。
 
 ### 快速开始
@@ -223,7 +223,7 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 - 默认模型同步：`local-env` / `local-proxy` 模式下把本地 `agent-default-model`（provider、model、`reasoningEffort`）镜像到远端托管 profile；账号路由 `deepseek-account` 映射为持有注入凭据的 `deepseek-official`；切回 `remote-native` 时恢复远端原有选择。
 - 切换凭据模式后下次连接自动重启远端运行时以应用。
 
-**WSL 远端（Windows 本机，实验性）**
+**WSL 远端（Windows 本机）**
 
 - 通过 `wsl.exe --list --quiet` 自动发现本机 WSL 分发版，作为 `WSL · <distro>` 主机列出——**不需要在 WSL 里配置 sshd**。
 - 传输层通过 `wsl.exe -d <distro> -- sh -s` 在分发版内执行 POSIX shell，文件读写/备份/同步经 shell + base64 完成；托管根仍在分发版内 `~/.dsh-remote-workspace/`。
