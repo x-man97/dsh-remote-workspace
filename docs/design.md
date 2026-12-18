@@ -654,6 +654,8 @@ Plan {
 
 ### 7.6 Agent 工具与 slash 命令（v1）
 
+> 实现级设计（工具/命令参数、审批门、Plan 注册表、UI 事件通道与实施步骤）见 [docs/agent-tools-slash-commands.md](agent-tools-slash-commands.md)。
+
 与本地页面共用同一套服务对象（机器登记、运行时管理、Plan/Apply、操作队列），不绕过审批与安全策略。对应 G6。
 
 **Agent 工具**（`ctx.tools.register` 注册，`dsh.plugin.json` 的 `contributes.tools` 声明；写操作受 DSH 原生工具审批门槛约束，与内置 `plugin_manager` 工具同等级）：
@@ -680,16 +682,20 @@ Plan {
 
 | 命令 | 行为 |
 |---|---|
-| `/remote-workspace`（别名 `/rw`） | 列出机器与工作区状态 |
-| `/rw open <workspace>` | 连接并打开远程工作区窗口 |
-| `/rw disconnect <machine>` | 关闭本地隧道（保留远端运行时） |
-| `/rw stop <machine>` | 停止远端运行时 |
-| `/rw plugins <machine>` | 展示本地/远端插件差异摘要 |
-| `/rw install <machine> <plugin...> [--config] [--data] [--overwrite] [--upload]` | 生成 Plan，在对话中展示预览并确认后执行；冲突默认保留远端，`--overwrite` 改为本地覆盖远端 |
-| `/rw sync <machine> <plugin...> [--config] [--data]` | 同步配置/数据（冲突默认保留远端） |
-| `/rw ops` | 查看最近操作与结果 |
+| `/remote-workspace` | 列出机器与工作区状态（命令名统一用全名，不注册短别名，避免与其他插件命令冲突） |
+| `/remote-workspace open <machine> [workspace]` | 连接并打开远程工作区窗口 |
+| `/remote-workspace connect <machine>` | 连接主机 |
+| `/remote-workspace disconnect <machine>` | 关闭本地隧道（保留远端运行时） |
+| `/remote-workspace stop <machine>` | 停止远端运行时 |
+| `/remote-workspace plugins <machine>` | 展示本地/远端插件差异摘要 |
+| `/remote-workspace install <machine> <plugin...> [--config] [--no-config] [--data] [--no-data] [--overwrite]` | 生成 Plan 并展示预览，再以 `/remote-workspace apply <planId>` 确认执行；冲突默认保留远端，`--overwrite` 改为本地覆盖远端 |
+| `/remote-workspace sync <machine> <plugin...> [--config] [--no-config] [--data] [--no-data] [--overwrite]` | 生成同步 Plan 并预览（冲突默认保留远端），确认后执行 |
+| `/remote-workspace uninstall <machine> <plugin...>` | 生成卸载 Plan 并预览，确认后执行（不清理配置/数据） |
+| `/remote-workspace apply <planId> [--approve-builds <names>]` | 执行已确认的 Plan |
+| `/remote-workspace ops [opId]` | 查看最近操作与结果 |
+| `/remote-workspace cancel <opId>` | 取消运行中的操作 |
 
-命令与工具都调用同一个宿主服务（`RemoteWorkspaceService`）；命令输出可读文本，工具输出 JSON。
+命令与工具都调用同一个宿主服务（`RemoteWorkspaceService`）；命令输出可读文本，工具输出 JSON。实现级细节见 [docs/agent-tools-slash-commands.md](agent-tools-slash-commands.md)。
 
 ## 8. 插件配置与数据同步
 
@@ -1007,7 +1013,7 @@ flowchart TD
 |---|---|---|
 | M0 可行性验证 | 在 0.3.0-rc.3 上打通：隔离托管根 + `DSH_HOME=<root>/home`、`--from-default-profile web` 初始化、带 `--trusted-host` 启动、token 换 Cookie、经隧道调用 `pluginManager/listBundles`；桌面 webview 浮层加载远端 UI | 本地页面能打开一个真实远端工作区并完成一次远端插件安装；验证远端原生 `~/.dsh` 未被触碰 |
 | M1 远程工作区 | 机器登记（ssh config + 手动，机器级高级选项）、工作区登记、运行时引导/复用/停止/旧版本清理、隧道、状态机与日志、**窗口形态**（桌面浮层多标签：每远程端独立 webview 常驻 + 独立 partition；系统浏览器窗口；打开方式下拉；`app-window` 能力探测，若目标桌面已提供 `windows` 桥则直接接入）、i18n、设置页骨架（凭据来源、同步默认值、窗口形态、运行时/数据选项；未实现模式禁用标注） | 新机器首连全流程无需手工命令；断开重连复用运行时；同一机器重复打开聚焦已有窗口/标签；多远程端可在浮层标签间切换且状态保留；设置项保存到本地 patch 并生效 |
-| M2 远程插件管理 | 本地/远端清单、状态判定、Plan/Preview/Apply、安装/更新/卸载/启停、spec 解析（registry/git/tarball/本地打包上传）、构建审批、重启处理、批量（`fill` 补齐缺失为默认，`mirror` 与本地一致可选且默认保留远端多余）、agent 工具与 `/rw` 命令 | 本地任意已装插件可一键装到远端并在远端 UI 生效；默认策略下不删远端任何内容；工具/命令走同一审批门槛 |
+| M2 远程插件管理 | 本地/远端清单、状态判定、Plan/Preview/Apply、安装/更新/卸载/启停、spec 解析（registry/git/tarball/本地打包上传）、构建审批、重启处理、批量（`fill` 补齐缺失为默认，`mirror` 与本地一致可选且默认保留远端多余）、agent 工具与 `/remote-workspace` 命令 | 本地任意已装插件可一键装到远端并在远端 UI 生效；默认策略下不删远端任何内容；工具/命令走同一审批门槛 |
 | M3 配置与数据同步 | 同步策略与清单扩展、配置 diff/合并（冲突默认保留远端）、数据基线冲突模型（默认保留远端）、排除与敏感项、SQLite 一致性导出（`VACUUM INTO` 快照、sidecar 清理）、备份/回滚/恢复、停运行时一致性 | 典型插件（如 `dsh-database-view` 的 JSON + SQLite 数据）可预览同步；secrets 被排除；失败可恢复；远端既有冲突项默认不被覆盖 |
 | M4 打磨与扩展 | `local-proxy` 凭据代理（设置页启用）、离线/内网策略（`existing`/`upload`）、备份历史页、诊断与文档、可选自动同步、反向状态胶囊、桌面原生独立窗口适配（当 DSH Desktop 多窗口桥落地后接入 `app-window` 并回归） | 目标场景端到端验收与回归测试通过 |
 
