@@ -57,7 +57,7 @@ export const en: Record<keyof typeof zh, string> = {
   'addMachine.submit': 'Add Host',
   'addMachine.advanced': 'Advanced options (npm network, mirrors and model credentials)',
   'addMachine.hint':
-    'Hosts from ~/.ssh/config are read automatically (WSL on Windows, experimental). Without a key path, ~/.ssh/id_ed25519, id_rsa and ssh-agent are tried; host keys are pinned on first connect (TOFU).',
+    'Hosts from ~/.ssh/config are read automatically (WSL on Windows). Without a key path, ~/.ssh/id_ed25519, id_rsa and ssh-agent are tried; host keys are pinned on first connect (TOFU).',
 
   'config.title': 'Configure · {name}',
   'config.subtitle': 'Applies to this host: connection, runtime and model credentials',
@@ -99,13 +99,13 @@ export const en: Record<keyof typeof zh, string> = {
   'workspaces.toolbarHint':
     'Local DSH {version} · manage hosts only, remote workspaces appear after connecting · isolated root ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    'No hosts yet. On Windows, local WSL distributions (experimental) are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
+    'No hosts yet. On Windows, local WSL distributions are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
   'workspaces.hiddenExpand': 'Show hidden hosts ({count})',
   'workspaces.hiddenCollapse': 'Collapse hidden hosts ({count})',
   'workspaces.allHidden': 'All hosts are hidden ({count}); use the button below to show them again.',
 
   'machine.manual': 'Manual',
-  'machine.wslBadge': 'WSL (Experimental)',
+  'machine.wslBadge': 'WSL',
   'machine.wslMeta': 'WSL · {distro}',
   'machine.hide': 'Hide',
   'machine.show': 'Show',
@@ -150,7 +150,7 @@ export const en: Record<keyof typeof zh, string> = {
   'plugins.batchInstall': 'Batch Install ({count})',
   'plugins.batchUninstall': 'Batch Uninstall ({count})',
   'plugins.defaultPolicy': 'Default policy: keep remote on conflict · sync config {config} · sync data {data}',
-  'plugins.noMachines': 'No machines yet. Add an SSH host in the Workspaces tab (on Windows, auto-discovered WSL distros (experimental) are available directly) and connect.',
+  'plugins.noMachines': 'No machines yet. Add an SSH host in the Workspaces tab (on Windows, auto-discovered WSL distros are available directly) and connect.',
   'plugins.notConnected': '{name} is not connected',
   'plugins.connectHint':
     'After connecting, you can read the plugin list of the remote managed profile and install local plugins to the remote (optionally syncing config and data).',

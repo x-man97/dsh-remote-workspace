@@ -346,7 +346,7 @@ stateDiagram-v2
 - 客户端：`src/client/WorkspacesView.tsx`（账号警告仅 `local-env` 显示）与中英文 locale（凭据提示、不可用/账号来源文案）；
 - 测试：`test/model-providers.test.mjs` 新增 4 组用例——`readLocalDefaultModel` 合并、默认模型镜像/还原、`resolveLocalDeepSeekCredential` 账号回退/偏好/防护、`LocalCredentialProxy` 账号头注入与源站校验。
 
-### 4.7 WSL 远端（`wsl.exe` 传输，v0.1 实验性）
+### 4.7 WSL 远端（`wsl.exe` 传输）
 
 本地 DSH 运行在 Windows 时，把本机 WSL 分发版作为远端目标，**无需在 WSL 内配置 sshd**（对标 VS Code Remote-WSL）。
 
