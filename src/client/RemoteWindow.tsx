@@ -55,6 +55,8 @@ function measureWindowsCaptionLead(): number {
 function RemoteWebview(props: {
   tab: RemoteTab
   active: boolean
+  visible: boolean
+  statusState?: TabStatus['state']
   reloadKey: number
   onStatus: (tabId: string, status: TabStatus) => void
 }): ReactElement {
@@ -62,6 +64,25 @@ function RemoteWebview(props: {
   const statusRef = useRef(props.onStatus)
   statusRef.current = props.onStatus
   const domReadyRef = useRef(false)
+  const probeControlRef = useRef<{ start: () => void; stop: () => void } | undefined>(undefined)
+  const pendingReloadRef = useRef(false)
+  const visibleRef = useRef(props.visible)
+  visibleRef.current = props.visible
+
+  const reloadNow = (): void => {
+    const el = ref.current
+    if (el === null) return
+    probeControlRef.current?.stop()
+    statusRef.current(props.tab.id, { state: 'loading' })
+    try {
+      el.reload()
+    } catch (error) {
+      statusRef.current(props.tab.id, {
+        state: 'error',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
 
   useEffect(() => {
     const el = ref.current
@@ -79,11 +100,16 @@ function RemoteWebview(props: {
     const startProbe = (): void => {
       stopProbe()
       let tries = 0
+      const timedOut = (): void => {
+        stopProbe()
+        statusRef.current(props.tab.id, { state: 'error', detail: t('remoteWindow.renderTimeout') })
+      }
       probeTimer = window.setInterval(() => {
         if (disposed) {
           stopProbe()
           return
         }
+        if (!visibleRef.current) return
         tries += 1
         void el
           .executeJavaScript(READY_PROBE, false)
@@ -93,14 +119,16 @@ function RemoteWebview(props: {
               stopProbe()
               statusRef.current(props.tab.id, { state: 'ready' })
             } else if (tries >= 40) {
-              stopProbe()
+              timedOut()
             }
           })
           .catch(() => {
-            if (tries >= 40) stopProbe()
+            if (tries >= 40) timedOut()
           })
       }, 700)
     }
+    const probeControl = { start: startProbe, stop: stopProbe }
+    probeControlRef.current = probeControl
     const load = (): void => {
       if (disposed || started) return
       started = true
@@ -119,10 +147,12 @@ function RemoteWebview(props: {
     }
     const onDomReady = (): void => {
       domReadyRef.current = true
-      load()
+      if (!started) load()
+      else startProbe()
     }
     const onFail = (event: { isMainFrame?: boolean; errorDescription?: string; errorCode?: number }): void => {
       if (event?.isMainFrame === false) return
+      stopProbe()
       failCount += 1
       if (failCount > 3) return
       statusRef.current(props.tab.id, {
@@ -137,6 +167,7 @@ function RemoteWebview(props: {
     return () => {
       disposed = true
       stopProbe()
+      if (probeControlRef.current === probeControl) probeControlRef.current = undefined
       el.removeEventListener('dom-ready', onDomReady)
       el.removeEventListener('did-fail-load', onFail as EventListener)
     }
@@ -147,15 +178,34 @@ function RemoteWebview(props: {
   useEffect(() => {
     if (props.reloadKey === lastReload.current) return
     lastReload.current = props.reloadKey
-    const el = ref.current
-    if (el === null) return
-    statusRef.current(props.tab.id, { state: 'loading' })
-    try {
-      el.reload()
-    } catch {
-      // ignore; the next manual reload can retry
+    if (!props.visible) {
+      // Reloading a hidden webview is unreliable; defer it until the tab is visible again.
+      pendingReloadRef.current = true
+      return
     }
+    reloadNow()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.reloadKey, props.tab.id])
+
+  const wasVisibleRef = useRef(props.visible)
+  useEffect(() => {
+    const becameVisible = props.visible && !wasVisibleRef.current
+    wasVisibleRef.current = props.visible
+    if (!props.visible) {
+      probeControlRef.current?.stop()
+      return
+    }
+    if (pendingReloadRef.current) {
+      pendingReloadRef.current = false
+      reloadNow()
+      return
+    }
+    if (becameVisible && props.statusState === 'loading') {
+      // A hidden tab may have finished loading without its probe completing.
+      probeControlRef.current?.start()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.visible, props.statusState])
 
   return createElement('webview' as unknown as string, {
     ref,
@@ -337,6 +387,8 @@ export function RemoteWindow(props: {
             <RemoteWebview
               tab={tab}
               active={tab.id === active.id}
+              visible={remoteShown && tab.id === active.id}
+              statusState={props.statuses[tab.id]?.state}
               reloadKey={props.reloadKeys[tab.machineId] ?? 0}
               onStatus={props.onStatus}
             />

@@ -278,6 +278,7 @@ export const en: Record<keyof typeof zh, string> = {
   'remoteWindow.reloadTitle': 'Reload the remote UI',
   'remoteWindow.loading': 'Loading remote UI…',
   'remoteWindow.loadingHint': 'Rendering the remote DSH through local tunnel 127.0.0.1 (separate tab and storage partition per machine)',
+  'remoteWindow.renderTimeout': 'Timed out waiting for the remote UI to render; click Refresh to retry',
   'remoteWindow.loadError': 'Failed to load remote UI: {detail}',
   'remoteWindow.retry': 'Retry Load',
 

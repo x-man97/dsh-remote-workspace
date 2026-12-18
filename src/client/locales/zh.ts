@@ -276,6 +276,7 @@ export const zh = {
   'remoteWindow.reloadTitle': '重新加载远端界面',
   'remoteWindow.loading': '正在加载远端界面…',
   'remoteWindow.loadingHint': '通过本地隧道 127.0.0.1 渲染远端 DSH（每台机器独立标签与存储分区）',
+  'remoteWindow.renderTimeout': '等待远端界面渲染超时，请点击刷新重试',
   'remoteWindow.loadError': '远端界面加载失败：{detail}',
   'remoteWindow.retry': '重试加载',
 
