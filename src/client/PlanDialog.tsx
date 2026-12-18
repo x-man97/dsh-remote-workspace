@@ -6,7 +6,7 @@ import { useI18n, type I18nKey } from './i18n'
 
 export interface PlanDialogItem {
   name: string
-  action: 'install' | 'sync' | 'uninstall'
+  action: 'install' | 'update' | 'sync' | 'uninstall'
 }
 
 interface RowState extends PlanDialogItem {
@@ -16,6 +16,7 @@ interface RowState extends PlanDialogItem {
 
 const ACTION_KEY: Record<PlanDialogItem['action'], I18nKey> = {
   install: 'action.install',
+  update: 'action.update',
   sync: 'action.sync',
   uninstall: 'action.uninstall',
 }

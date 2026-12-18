@@ -183,7 +183,7 @@ export interface DataFilePreview {
 
 export interface PlanItem {
   name: string
-  action: 'install' | 'sync' | 'uninstall' | 'none'
+  action: 'install' | 'update' | 'sync' | 'uninstall' | 'none'
   localVersion?: string
   remoteVersion?: string
   notes: string[]
@@ -195,7 +195,7 @@ export interface PlanItem {
 
 export interface PlanSelection {
   name: string
-  action: 'install' | 'sync' | 'uninstall'
+  action: 'install' | 'update' | 'sync' | 'uninstall'
   syncConfig: boolean
   syncData: boolean
 }

@@ -1392,11 +1392,19 @@ export class RemoteWorkspaceService {
         .reduce((sum, file) => sum + file.size, 0)
       const sqliteCount = dataFiles.filter((file) => file.sqlite && file.skipped === undefined).length
       let canInstall = true
-      if (selection.action === 'install' || selection.action === 'sync') {
+      if (selection.action === 'install' || selection.action === 'update' || selection.action === 'sync') {
         if (localBundle === undefined) {
           notes.push(t('plan.note.localMissing'))
           canInstall = false
-        } else if (selection.action === 'install') {
+        } else if (selection.action === 'install' || selection.action === 'update') {
+          if (selection.action === 'update') {
+            if (remoteBundle === undefined) {
+              notes.push(t('plan.note.remoteMissingForUpdate'))
+              canInstall = false
+            } else {
+              notes.push(t('plan.note.updateRemovesOld'))
+            }
+          }
           if (localBundle.isSelf) {
             notes.push(t('plan.note.selfPlugin'))
             canInstall = false
@@ -1470,6 +1478,7 @@ export class RemoteWorkspaceService {
         for (const selection of request.plugins) {
           const actions = {
             install: t('action.install'),
+            update: t('action.update'),
             sync: t('action.sync'),
             uninstall: t('action.uninstall'),
           }
@@ -1481,7 +1490,16 @@ export class RemoteWorkspaceService {
               await this.uninstallRemotePlugin(session, selection.name, handle, t)
               details.push(t('apply.detail.uninstalled'))
             } else {
-              if (selection.action === 'install') {
+              if (selection.action === 'update') {
+                // Matches the official migration flow: HMR profiles refuse installing a package that is already installed.
+                // Skip the uninstall when a previous attempt already removed it (e.g. approval retry after build-script block).
+                const remoteBundles = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
+                if (remoteBundles.some((bundle) => bundle.name === selection.name)) {
+                  await this.uninstallRemotePlugin(session, selection.name, handle, t)
+                }
+                await this.installRemotePlugin(session, selection.name, handle, extras.autoApproveBuilds === true, t)
+                details.push(t('apply.detail.updated'))
+              } else if (selection.action === 'install') {
                 await this.installRemotePlugin(session, selection.name, handle, extras.autoApproveBuilds === true, t)
                 details.push(t('apply.detail.installed'))
               }

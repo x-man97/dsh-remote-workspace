@@ -114,6 +114,18 @@ export function RemotePluginsView(props: {
     () => (data?.rows ?? []).filter((row) => row.status === 'not-installed' && row.local !== undefined && !row.local.isSelf && row.local.hasLocalDir),
     [data],
   )
+  const updatableRows = useMemo(
+    () =>
+      (data?.rows ?? []).filter(
+        (row) =>
+          row.status === 'version-mismatch' &&
+          row.local !== undefined &&
+          !row.local.isSelf &&
+          row.local.hasLocalDir &&
+          row.remote !== undefined,
+      ),
+    [data],
+  )
 
   const refreshPlugins = (): void => {
     props.onRefresh()
@@ -168,8 +180,17 @@ export function RemotePluginsView(props: {
     setSelected(allSelected ? new Set() : new Set(selectableRows.map((row) => row.name)))
   }
   const batchInstall = (): void => {
-    openDialog(installableSelected.map((row) => ({ name: row.name, action: 'install' as const })))
+    openDialog(
+      installableSelected.map((row) => ({
+        name: row.name,
+        action: row.remote !== undefined ? ('update' as const) : ('install' as const),
+      })),
+    )
     setSelected(new Set())
+  }
+  const batchUpdate = (): void => {
+    if (updatableRows.length === 0) return
+    openDialog(updatableRows.map((row) => ({ name: row.name, action: 'update' as const })))
   }
   const batchUninstall = (): void => {
     openDialog(uninstallSelected.map((row) => ({ name: row.name, action: 'uninstall' as const })))
@@ -193,7 +214,7 @@ export function RemotePluginsView(props: {
       } else {
         if (row.status === 'version-mismatch' || row.status === 'disabled' || row.status === 'error') {
           buttons.push(
-            <button key="install" className="drw-btn drw-btn-sm drw-btn-primary" onClick={() => openDialog([{ name: row.name, action: 'install' }])} disabled={disabled}>
+            <button key="install" className="drw-btn drw-btn-sm drw-btn-primary" onClick={() => openDialog([{ name: row.name, action: 'update' }])} disabled={disabled}>
               {row.status === 'version-mismatch' ? t('plugins.update') : t('plugins.reinstall')}
             </button>,
           )
@@ -254,6 +275,13 @@ export function RemotePluginsView(props: {
           disabled={!connected || busy || missingInstallable.length === 0}
         >
           {t('plugins.installAllMissing', { count: missingInstallable.length })}
+        </button>
+        <button
+          className="drw-btn"
+          onClick={batchUpdate}
+          disabled={!connected || busy || updatableRows.length === 0}
+        >
+          {t('plugins.batchUpdate', { count: updatableRows.length })}
         </button>
         <button
           className="drw-btn"

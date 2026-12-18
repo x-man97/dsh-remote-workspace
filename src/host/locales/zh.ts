@@ -92,14 +92,18 @@ export const zh = {
   'plan.note.dataFilesSqlite': '（含 {count} 个 SQLite，走一致性快照）',
   'plan.note.remoteNotInstalled': '远端未安装该插件',
   'plan.note.remoteMissingForSync': '远端尚未安装该插件；可直接“安装并同步”',
+  'plan.note.updateRemovesOld': '更新前会先卸载远端旧版本，再安装本地版本',
+  'plan.note.remoteMissingForUpdate': '远端尚未安装该插件，无需更新；可直接安装',
   'plan.warning': '{name}：{reason}',
   'plan.notAllowed': '不可执行',
 
   'action.install': '安装',
+  'action.update': '更新',
   'action.sync': '同步',
   'action.uninstall': '卸载',
 
   'apply.detail.uninstalled': '已卸载',
+  'apply.detail.updated': '已更新（先卸载远端旧版本）',
   'apply.detail.installed': '已安装',
   'apply.detail.configAdded': '配置 +{count}',
   'apply.detail.configKeptRemote': '配置保留远端',

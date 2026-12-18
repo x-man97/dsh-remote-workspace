@@ -94,14 +94,18 @@ export const en: Record<keyof typeof zh, string> = {
   'plan.note.dataFilesSqlite': ' ({count} SQLite via consistent snapshot)',
   'plan.note.remoteNotInstalled': 'Plugin not installed on the remote',
   'plan.note.remoteMissingForSync': 'Plugin not installed on the remote yet; use "install and sync" directly',
+  'plan.note.updateRemovesOld': 'The remote old version is uninstalled first, then the local version is installed',
+  'plan.note.remoteMissingForUpdate': 'Plugin not installed on the remote; nothing to update — install it instead',
   'plan.warning': '{name}: {reason}',
   'plan.notAllowed': 'not applicable',
 
   'action.install': 'Install',
+  'action.update': 'Update',
   'action.sync': 'Sync',
   'action.uninstall': 'Uninstall',
 
   'apply.detail.uninstalled': 'Uninstalled',
+  'apply.detail.updated': 'Updated (remote old version uninstalled first)',
   'apply.detail.installed': 'Installed',
   'apply.detail.configAdded': 'Config +{count}',
   'apply.detail.configKeptRemote': 'Config kept on remote',

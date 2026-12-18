@@ -146,6 +146,7 @@ export const en: Record<keyof typeof zh, string> = {
   'plugins.noMachinesOption': '(no machines)',
   'plugins.machineOption': '{name} · {state} ({target})',
   'plugins.installAllMissing': 'Install All Missing ({count})',
+  'plugins.batchUpdate': 'Batch Update ({count})',
   'plugins.batchInstall': 'Batch Install ({count})',
   'plugins.batchUninstall': 'Batch Uninstall ({count})',
   'plugins.defaultPolicy': 'Default policy: keep remote on conflict · sync config {config} · sync data {data}',
@@ -174,6 +175,7 @@ export const en: Record<keyof typeof zh, string> = {
     'Plugin installation is performed by the remote pluginManager via npm (name@local version); network mode and npm registry are set in the host card\'s "npm Network" (direct on remote by default). The remote runtime restarts automatically when required. Config is written to the remote home/profiles/remote/cordis.patch.yml, data to the remote home/data and profile/data; secret files are never synced.',
 
   'action.install': 'Install',
+  'action.update': 'Update',
   'action.sync': 'Sync',
   'action.uninstall': 'Uninstall',
 

@@ -144,6 +144,7 @@ export const zh = {
   'plugins.noMachinesOption': '（暂无机器）',
   'plugins.machineOption': '{name} · {state}（{target}）',
   'plugins.installAllMissing': '安装全部缺失（{count}）',
+  'plugins.batchUpdate': '批量更新（{count}）',
   'plugins.batchInstall': '批量安装（{count}）',
   'plugins.batchUninstall': '批量卸载（{count}）',
   'plugins.defaultPolicy': '默认策略：冲突保留远端 · 同步配置 {config} · 同步数据 {data}',
@@ -172,6 +173,7 @@ export const zh = {
     '插件安装由远端 pluginManager 通过 npm 完成（name@本地版本）；网络方式与 npm 镜像源在主机卡片的「npm 网络配置」中设置（默认远端直装）。需要重启时自动重启远端运行时。配置写入远端 home/profiles/remote/cordis.patch.yml，数据写入远端 home/data 与 profile/data；密钥文件不会同步。',
 
   'action.install': '安装',
+  'action.update': '更新',
   'action.sync': '同步',
   'action.uninstall': '卸载',
 
