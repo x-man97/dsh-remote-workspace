@@ -239,6 +239,12 @@ export const zh = {
     '经反向隧道把模型请求转回本机代理并注入本机凭据（API Key 优先，否则 DeepSeek 账号登录），同步第三方模型与默认模型；真实凭据不出本机，需保持本地 DSH 运行。',
   'settings.credentials.accountUnsupported':
     '本地环境变量注入仅支持 API Key，账号登录请用「本地凭据代理」。',
+  'settings.credentials.warn.remoteNative':
+    '注意：凭据保存在远端托管 home 中，远端主机被侵入或多人共用时可能被读取；建议使用可限额、可轮换的专用 Key。',
+  'settings.credentials.warn.localEnv':
+    '注意：真实 API Key（含本机 OPENAI/ANTHROPIC 等环境变量与第三方模型密钥）会注入远端进程环境，可被远端进程、插件与工具读取并带离；仅建议用于完全信任的远端。',
+  'settings.credentials.warn.localProxy':
+    '注意：真实凭据不出本机，但连接期间远端任何能访问反向代理端口的进程都可借用本机 DeepSeek/第三方模型额度；请仅用于可信主机，不用时及时断开。',
   'settings.credentials.accountNeedsProxy':
     '{provider} 本机凭据：不可用（仅检测到账号登录，此模式只支持 API Key；请改用「本地凭据代理」）',
   'settings.credentials.statusLoading': '正在检查本机凭据…',
