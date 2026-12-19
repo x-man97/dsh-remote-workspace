@@ -1,8 +1,12 @@
 # dsh-remote-workspace
 
+[![npm version](https://img.shields.io/npm/v/@x-man007/dsh-remote-workspace)](https://www.npmjs.com/package/@x-man007/dsh-remote-workspace)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![dsh-plugin](https://img.shields.io/badge/topic-dsh--plugin-1f6feb.svg)](https://github.com/topics/dsh-plugin)
+
 **English** · [简体中文](#简体中文)
 
-Remote Workspaces for DeepSeek Harness (v0.2): the remote machine runs the full DSH runtime, the local side manages hosts and renders the remote UI. The local page reads locally installed plugins and can install them to the remote via npm with one click, optionally syncing plugin configuration and data. Model credentials (DeepSeek API key or local DeepSeek account sign-in, plus third-party providers) can be proxied from this machine without leaving it.
+Remote Workspaces for DeepSeek Harness (v0.3): the remote machine runs the full DSH runtime, the local side manages hosts and renders the remote UI. The local page reads locally installed plugins and can install them to the remote via npm with one click, optionally syncing plugin configuration and data. Model credentials (DeepSeek API key or local DeepSeek account sign-in, plus third-party providers) can be proxied from this machine without leaving it. The local agent can drive the same control plane through 13 `remote_*` tools, and users can use the `/remote-workspace` slash command from the composer.
 
 Design doc (Chinese): [docs/design.md](docs/design.md).
 Remote file upload/download bridge, DSH Desktop companion capability spec and Windows manual acceptance guide (Chinese): [docs/remote-file-transfer.md](docs/remote-file-transfer.md).
@@ -22,8 +26,9 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 3. Optionally open **Configure...** on a host: SSH connection fields and write-only password, npm network config, npm registry mirror, Node download source mirror, and model credential source.
 4. Click **Connect** — an in-flight connection can be aborted from the host card. Once connected, the remote window opens automatically (overlay tab on Desktop, new browser tab on Web subject to popup blocking), and workspaces already present on the remote DSH are listed on the card.
 5. Switch to the **Remote Plugins** tab to install local plugins to the remote, sync config/data, or uninstall; every change goes through a Plan preview before it is applied.
+6. From the local conversation, type `/remote-workspace` (or ask the agent to use the `remote_*` tools) to list hosts, open remote windows, or plan/apply remote plugin changes.
 
-### Features (v0.2)
+### Features (v0.3)
 
 **Remote Workspaces page** (tabs: Workspaces / Remote Plugins / Operation Logs / Settings)
 
@@ -87,6 +92,26 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 - An `open-remote` UI event (host long-poll `GET /api/dsh-remote-workspace/ui-events`) opens/focuses the remote overlay tab or browser window; the launch token URL only travels over this authenticated local channel, never into tool/command output.
 - A managed remote runtime is launched with `DSH_REMOTE_WORKSPACE_RUNTIME=1`, where the plugin disables its entire control plane.
 
+Example:
+
+```text
+/remote-workspace list
+/remote-workspace open wsl:Ubuntu
+/remote-workspace install wsl:Ubuntu dsh-pet --config
+/remote-workspace apply plan-xxxx-1
+/remote-workspace ops
+```
+
+**Security notes**
+
+- Credential modes (`local-proxy` / `local-env` / `remote-native`) trade off isolation against convenience:
+  - `local-proxy` (default) keeps real credentials on this machine, but while connected the remote side can make model requests through the local reverse-tunneled proxy using your quota. Disconnect to cut it off.
+  - `local-env` injects the local API key into the remote process environment (not written to disk, but readable by remote processes, including root, while running). Use only with hosts you trust.
+  - `remote-native` uses only remote-side credentials; local credentials never reach the remote.
+- SSH host keys are pinned on first connect (TOFU — verify the fingerprint if the host is not trusted). Passwords are stored only locally (`0600`) and never echoed; prefer keys or ssh-agent.
+- Agent write tools go through DSH's one-shot approval gate (`danger-full-access` sessions run directly; missing/rejected approval fails closed). Tool and command arguments never accept passwords, keys, or tokens, and launch tokens never appear in tool/command output or logs.
+- In `local-proxy` mode, DeepSeek account tokens are only sent to the official `https://api.deepseek.com` origin; third-party providers are forwarded with their own per-protocol keys.
+
 **Internationalization (Chinese / English)**
 
 - Client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages ship with Chinese and English dictionaries; the client follows "Settings → General → UI language" live and the host localizes output per the `x-drw-locale` request header.
@@ -140,15 +165,16 @@ test/          node:test suites
 
 ### Releasing to npm
 
-- Version lives in `package.json`, `package-lock.json` and `dsh.plugin.json`; bump all three (e.g. `npm version 0.2.1 --no-git-tag-version`) and commit.
+- Version lives in `package.json`, `package-lock.json` and `dsh.plugin.json`; bump all three (e.g. `npm version 0.3.1 --no-git-tag-version`) and commit.
 - Push a tag `vX.Y.Z` matching the package version (via proxy if needed):
 
 ```bash
-git tag -a v0.2.1 -m "release v0.2.1"
-git push origin v0.2.1
+git tag -a v0.3.1 -m "release v0.3.1"
+git push origin v0.3.1
 ```
 
 - [.github/workflows/publish.yml](.github/workflows/publish.yml) runs on `v*` tags: verifies the tag matches `package.json`, runs `npm ci` and `npm run typecheck`, then publishes with **npm Trusted Publishing (OIDC)** — no npm token secret required (the GitHub Actions trusted publisher is configured on the npm package). `prepack` builds host/client before publishing.
+- npm runs a post-publish security scan, so the new version may return 404 / keep the old `latest` for several minutes after the workflow succeeds; poll `https://registry.npmjs.org/@x-man007%2fdsh-remote-workspace/<version>` instead of republishing.
 
 ### Remote files & uninstall
 
@@ -163,7 +189,7 @@ MIT
 
 ## 简体中文
 
-DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整的 DSH 运行时，本地只做主机管理与远端 UI 渲染。本地页面读取本地已安装插件，可一键通过 npm 安装到远端并可选同步插件配置与数据；模型凭据（DeepSeek API Key 或本地 DeepSeek 账号登录，以及第三方模型提供商）可经本机代理提供，真实凭据不出本机。
+DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整的 DSH 运行时，本地只做主机管理与远端 UI 渲染。本地页面读取本地已安装插件，可一键通过 npm 安装到远端并可选同步插件配置与数据；模型凭据（DeepSeek API Key 或本地 DeepSeek 账号登录，以及第三方模型提供商）可经本机代理提供，真实凭据不出本机。本地 agent 可通过 13 个 `remote_*` 工具驱动同一套控制面，用户也可在输入框使用 `/remote-workspace` 命令。
 
 设计文档见 [docs/design.md](docs/design.md)。
 远端文件上传/下载桥接、DSH Desktop 配套能力说明与 Windows 手动验收见 [docs/remote-file-transfer.md](docs/remote-file-transfer.md)。
@@ -183,8 +209,9 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 3. 可选：在主机卡片点「配置...」，设置 SSH 连接参数与只写密码、npm 网络配置、npm 镜像源、Node 下载源镜像、模型凭据来源。
 4. 点击「连接」——连接过程中可随时用主机卡片的「中断」按钮中止；连接完成后自动打开远端窗口（桌面端为浮层标签页，Web 端为新浏览器标签页、受弹窗拦截影响），卡片上会列出远端 DSH 已有的工作区。
 5. 切到 **远程插件** 页签，可把本地插件安装到远端、同步配置/数据或卸载；所有变更先经过 Plan 预览再执行。
+6. 在本地对话中输入 `/remote-workspace`（或让 agent 调用 `remote_*` 工具），即可列出主机、打开远端窗口或生成/执行远端插件计划。
 
-### 当前版本（v0.2）已实现
+### 当前版本（v0.3）已实现
 
 **远程工作区页**（页签：工作区 / 远程插件 / 操作日志 / 设置）
 
@@ -248,6 +275,26 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 - 打开远程窗口通过宿主长轮询 `GET /api/dsh-remote-workspace/ui-events` 推送 `open-remote` 事件（桌面浮层/浏览器窗口）；带启动 token 的 URL 只走该本地鉴权通道，不进入工具/命令输出与日志。
 - 托管远端运行时以 `DSH_REMOTE_WORKSPACE_RUNTIME=1` 启动，该实例内的插件不注册任何控制面（routes/tools/commands）。
 
+示例：
+
+```text
+/remote-workspace list
+/remote-workspace open wsl:Ubuntu
+/remote-workspace install wsl:Ubuntu dsh-pet --config
+/remote-workspace apply plan-xxxx-1
+/remote-workspace ops
+```
+
+**安全说明**
+
+- 三种模型凭据来源（`local-proxy` / `local-env` / `remote-native`）在隔离性与便利性之间取舍：
+  - `local-proxy`（默认）：真实凭据留在本机，但连接期间远端可经本机反向隧道代理发出模型请求并消耗本机额度；断开连接即切断。
+  - `local-env`：把本地 API Key 注入远端进程环境（不落盘，但运行期间远端进程含 root 可读取），仅建议用于可信主机。
+  - `remote-native`：只使用远端托管 home 自己的凭据，本机凭据不会到达远端。
+- SSH 主机密钥首次连接固定（TOFU，非可信主机请人工核对指纹）；密码只保存在本机（`0600`）且不回显，优先使用私钥或 ssh-agent。
+- agent 写工具受 DSH 一次性审批门槛约束（`danger-full-access` 会话直接执行，审批缺失/被拒即 fail-closed）；工具与命令参数不接受密码、密钥或 token，启动 token 不进入工具/命令输出与日志。
+- `local-proxy` 模式下 DeepSeek 账号 token 只发往官方 `https://api.deepseek.com` 源站；第三方模型提供商按对应协议注入各自密钥后转发。
+
 **多语言（中 / 英）**
 
 - 客户端界面、设置页、远端标签栏，以及宿主侧操作步骤/日志、计划预览与错误提示均提供中英文词典；客户端跟随「设置 → 通用 → 界面语言」即时切换，宿主侧按请求头 `x-drw-locale` 输出对应语言文案。
@@ -301,15 +348,16 @@ test/          node:test 测试
 
 ### 发布到 npm
 
-- 版本号位于 `package.json`、`package-lock.json`、`dsh.plugin.json` 三处，需同步修改（如 `npm version 0.2.1 --no-git-tag-version`）并提交。
+- 版本号位于 `package.json`、`package-lock.json`、`dsh.plugin.json` 三处，需同步修改（如 `npm version 0.3.1 --no-git-tag-version`）并提交。
 - 推送与包版本一致的 tag `vX.Y.Z`（必要时走代理）：
 
 ```bash
-git tag -a v0.2.1 -m "release v0.2.1"
-git push origin v0.2.1
+git tag -a v0.3.1 -m "release v0.3.1"
+git push origin v0.3.1
 ```
 
 - [.github/workflows/publish.yml](.github/workflows/publish.yml) 在 `v*` tag 上运行：校验 tag 与 `package.json` 版本一致 → `npm ci` → `npm run typecheck` → 通过 **npm Trusted Publishing（OIDC）** 发布，无需 npm Token Secret（已在 npm 包上配置 GitHub Actions 信任发布者）。`prepack` 会在发布前自动构建 host/client。
+- npm 发布后还会执行自动安全扫描，工作流成功后的数分钟内版本接口可能仍返回 404、`latest` 仍指向旧版属于正常现象；请轮询 `https://registry.npmjs.org/@x-man007%2fdsh-remote-workspace/<version>`，不要重复发布同一版本。
 
 ### 远端落盘与卸载
 
