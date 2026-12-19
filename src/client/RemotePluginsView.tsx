@@ -85,6 +85,7 @@ export function RemotePluginsView(props: {
   const machine = machines.find((item) => item.id === machineId)
   const connectivity = machine?.status.state
   const connected = connectivity === 'connected'
+  const attached = machine?.source === 'attach'
   const busy = props.busyMachineId !== undefined && props.busyMachineId === machineId
 
   useEffect(() => {
@@ -141,7 +142,9 @@ export function RemotePluginsView(props: {
       row.local !== undefined &&
       !row.local.isSelf &&
       row.local.hasLocalDir &&
-      (row.status === 'not-installed' || row.status === 'version-mismatch' || row.status === 'disabled' || row.status === 'error')
+      (attached
+        ? row.status === 'not-installed'
+        : row.status === 'not-installed' || row.status === 'version-mismatch' || row.status === 'disabled' || row.status === 'error')
     return installable || row.remote !== undefined
   }
   const selectableRows = useMemo(() => (data?.rows ?? []).filter(isSelectable), [data])
@@ -163,7 +166,9 @@ export function RemotePluginsView(props: {
       row.local !== undefined &&
       !row.local.isSelf &&
       row.local.hasLocalDir &&
-      (row.status === 'not-installed' || row.status === 'version-mismatch' || row.status === 'disabled' || row.status === 'error'),
+      (attached
+        ? row.status === 'not-installed' && row.remote === undefined
+        : row.status === 'not-installed' || row.status === 'version-mismatch' || row.status === 'disabled' || row.status === 'error'),
   )
   const uninstallSelected = selectedRows.filter((row) => row.remote !== undefined)
   const allSelected = selectableRows.length > 0 && selectableRows.every((row) => selected.has(row.name))
@@ -204,6 +209,27 @@ export function RemotePluginsView(props: {
     const disabled = busy
     const canLocalInstall = local !== undefined && !local.isSelf && local.hasLocalDir
     if (row.status === 'self') return <span className="drw-hint">{t('plugins.selfHint')}</span>
+    if (attached) {
+      if (remote === undefined && local !== undefined && canLocalInstall) {
+        buttons.push(
+          <button key="install" className="drw-btn drw-btn-sm drw-btn-primary" onClick={() => openDialog([{ name: row.name, action: 'install' }])} disabled={disabled}>
+            {t('plugins.install')}
+          </button>,
+        )
+      }
+      if (remote !== undefined) {
+        buttons.push(
+          <button key="uninstall" className="drw-btn drw-btn-sm drw-btn-danger" onClick={() => openDialog([{ name: row.name, action: 'uninstall' }])} disabled={disabled}>
+            {t('plugins.uninstall')}
+          </button>,
+        )
+      }
+      if (buttons.length === 0) {
+        if (local !== undefined && !canLocalInstall) return <span className="drw-hint">{t('plugins.localDirMissing')}</span>
+        return <span className="drw-hint">—</span>
+      }
+      return <div className="drw-row-actions">{buttons}</div>
+    }
     if (local !== undefined && canLocalInstall) {
       if (remote === undefined) {
         buttons.push(
@@ -260,7 +286,12 @@ export function RemotePluginsView(props: {
                       : item.status.state === 'failed'
                         ? t('state.failed')
                         : t('state.disconnected'),
-                  target: item.source === 'wsl' ? `WSL · ${item.distro ?? item.name}` : `${item.user}@${item.host}`,
+                  target:
+                    item.source === 'attach'
+                      ? t('attach.badge')
+                      : item.source === 'wsl'
+                        ? `WSL · ${item.distro ?? item.name}`
+                        : `${item.user}@${item.host}`,
                 })}
               </option>
             ))}
@@ -279,7 +310,7 @@ export function RemotePluginsView(props: {
         <button
           className="drw-btn"
           onClick={batchUpdate}
-          disabled={!connected || busy || updatableRows.length === 0}
+          disabled={!connected || busy || attached || updatableRows.length === 0}
         >
           {t('plugins.batchUpdate', { count: updatableRows.length })}
         </button>
@@ -298,10 +329,12 @@ export function RemotePluginsView(props: {
           {t('plugins.batchUninstall', { count: uninstallSelected.length })}
         </button>
         <span className="drw-hint" style={{ marginLeft: 'auto' }}>
-          {t('plugins.defaultPolicy', {
-            config: settings.defaultSyncConfig ? t('common.on') : t('common.off'),
-            data: settings.defaultSyncData ? t('common.on') : t('common.off'),
-          })}
+          {attached
+            ? t('plugins.externalReadonlyMode')
+            : t('plugins.defaultPolicy', {
+                config: settings.defaultSyncConfig ? t('common.on') : t('common.off'),
+                data: settings.defaultSyncData ? t('common.on') : t('common.off'),
+              })}
         </span>
       </div>
       </div>
@@ -335,6 +368,9 @@ export function RemotePluginsView(props: {
         </div>
       )}
       {connected && loading && data === undefined && <div className="drw-hint">{t('plugins.loading')}</div>}
+      {connected && attached && data !== undefined && (
+        <div className="drw-warnbox">{t('plugins.externalBanner')}</div>
+      )}
       {connected && data !== undefined && (
         <div className="drw-panel" style={{ padding: '4px 6px' }}>
           <table className="drw-table">
@@ -431,6 +467,7 @@ export function RemotePluginsView(props: {
           onClose={() => setDialog(undefined)}
           onApply={props.onApply}
           onToast={props.onToast}
+          attached={attached}
         />
       )}
     </div>

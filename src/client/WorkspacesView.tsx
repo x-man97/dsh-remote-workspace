@@ -12,6 +12,7 @@ import type {
   RemoteWorkspaceInfo,
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
+import { AttachHostForm } from './AttachHostForm'
 import { DEFAULT_CREDENTIAL_MODE } from '../shared/types'
 import { useI18n, type I18nKey } from './i18n'
 
@@ -686,6 +687,9 @@ export function WorkspacesView(props: {
 
   const renderWorkspaces = (machine: MachineInfo, connected: boolean): ReactElement => {
     if (!connected) return <div className="drw-hint">{t('workspaces.connectHint')}</div>
+    if (machine.source === 'attach' && machine.attach?.dshHome === undefined) {
+      return <div className="drw-hint">{t('attach.workspacesHint')}</div>
+    }
     const state = remoteWs[machine.id]
     if (state?.error !== undefined) {
       return (
@@ -740,8 +744,19 @@ export function WorkspacesView(props: {
     const connected = status.state === 'connected'
     const overlayOpen = props.overlayMachineIds.includes(machine.id)
     const externalUrl = props.externalUrls[machine.id]
-    const metaParts =
-      machine.source === 'wsl'
+    const attached = machine.source === 'attach'
+    const attachCarrier = machine.attach?.carrier
+    const metaParts = attached
+      ? attachCarrier === undefined
+        ? [t('attach.badge')]
+        : attachCarrier.kind === 'ssh-tcp'
+          ? [`${machine.user}@${machine.host}:${machine.port}`, t('attach.meta.sshTcp', { targetHost: attachCarrier.targetHost, targetPort: attachCarrier.targetPort })]
+          : attachCarrier.kind === 'local-tcp'
+            ? [t('attach.meta.localTcp', { targetPort: attachCarrier.targetPort })]
+            : attachCarrier.via === 'local'
+              ? [t('attach.meta.dockerExecLocal', { container: attachCarrier.container, targetHost: attachCarrier.targetHost ?? '127.0.0.1', targetPort: attachCarrier.targetPort })]
+              : [`${machine.user}@${machine.host}:${machine.port}`, t('attach.meta.dockerExecSsh', { container: attachCarrier.container, targetHost: attachCarrier.targetHost ?? '127.0.0.1', targetPort: attachCarrier.targetPort })]
+      : machine.source === 'wsl'
         ? [t('machine.wslMeta', { distro: machine.distro ?? machine.name })]
         : [`${machine.user}@${machine.host}:${machine.port}`]
     if (status.localPort !== undefined && status.remotePort !== undefined) {
@@ -751,16 +766,18 @@ export function WorkspacesView(props: {
     if (machine.source === 'ssh-config' && machine.identityFile !== undefined) {
       metaParts.push(t('machine.identityFile', { file: machine.identityFile }))
     }
-    metaParts.push(
-      t('machine.npmNetwork', {
-        mode: machine.installNetwork === 'tunnel' ? t('network.tunnelShort') : t('network.directShort'),
-      }),
-    )
-    metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
-    if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
-    if (machine.nodeMirror !== undefined) metaParts.push(t('machine.nodeMirror', { mirror: machine.nodeMirror }))
-    if (machine.envVars !== undefined) {
-      metaParts.push(t('machine.envVars', { names: Object.keys(machine.envVars).join(', ') }))
+    if (!attached) {
+      metaParts.push(
+        t('machine.npmNetwork', {
+          mode: machine.installNetwork === 'tunnel' ? t('network.tunnelShort') : t('network.directShort'),
+        }),
+      )
+      metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
+      if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
+      if (machine.nodeMirror !== undefined) metaParts.push(t('machine.nodeMirror', { mirror: machine.nodeMirror }))
+      if (machine.envVars !== undefined) {
+        metaParts.push(t('machine.envVars', { names: Object.keys(machine.envVars).join(', ') }))
+      }
     }
     return (
       <div className="drw-card" key={machine.id}>
@@ -773,7 +790,9 @@ export function WorkspacesView(props: {
                 {t(STATE_KEY[status.state])}
               </span>
               <span className="drw-badge">
-                {machine.source === 'ssh-config'
+                {attached
+                  ? t('attach.badge')
+                  : machine.source === 'ssh-config'
                   ? t('machine.sshConfigBadge')
                   : machine.source === 'wsl'
                     ? t('machine.wslBadge')
@@ -798,9 +817,11 @@ export function WorkspacesView(props: {
                 <button className="drw-btn" onClick={() => props.onDisconnect(machine.id)} disabled={busy}>
                   {t('common.disconnect')}
                 </button>
-                <button className="drw-btn drw-btn-danger" onClick={() => props.onStopRuntime(machine.id)} disabled={busy}>
-                  {t('common.stopRuntime')}
-                </button>
+                {!attached && (
+                  <button className="drw-btn drw-btn-danger" onClick={() => props.onStopRuntime(machine.id)} disabled={busy}>
+                    {t('common.stopRuntime')}
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -820,11 +841,14 @@ export function WorkspacesView(props: {
             <button className="drw-btn drw-btn-sm" onClick={() => toggleHidden(machine.id, !isHidden)} disabled={busy}>
               {isHidden ? t('machine.show') : t('machine.hide')}
             </button>
-            {machine.source === 'manual' && !connected && (
+            {((machine.source === 'manual' || attached) && !connected) && (
               <button
                 className="drw-btn drw-btn-danger drw-btn-sm"
                 onClick={() => {
-                  void props.onRemoveMachine(machine.id).catch((error: unknown) =>
+                  const remove = attached
+                    ? apiPost('/attach-hosts/remove', { id: machine.id }).then(() => props.onRefresh())
+                    : props.onRemoveMachine(machine.id)
+                  void remove.catch((error: unknown) =>
                     props.onToast(error instanceof Error ? error.message : String(error)),
                   )
                 }}
@@ -854,13 +878,17 @@ export function WorkspacesView(props: {
   const hiddenMachines = view.machines.filter((machine) => machine.hidden === true)
 
   const configMachine = configDialogId === undefined ? undefined : view.machines.find((item) => item.id === configDialogId)
+  const [addingAttach, setAddingAttach] = useState(false)
   return (
     <>
     <div className="drw-page">
       <div className="drw-page-ops">
         <div className="drw-toolbar">
-          <button className="drw-btn" onClick={() => setAddingMachine((value) => !value)}>
+          <button className="drw-btn" onClick={() => { setAddingMachine((value) => !value); setAddingAttach(false) }}>
             {t('addMachine.open')}
+          </button>
+          <button className="drw-btn" onClick={() => { setAddingAttach((value) => !value); setAddingMachine(false) }}>
+            {t('attach.add.open')}
           </button>
           <button className="drw-btn" onClick={reloadWorkspaces}>
             {t('common.refresh')}
@@ -876,6 +904,14 @@ export function WorkspacesView(props: {
           <AddMachineForm
             onSubmit={props.onAddMachine}
             onCancel={view.machines.length === 0 ? undefined : () => setAddingMachine(false)}
+            onToast={props.onToast}
+          />
+        )}
+        {addingAttach && (
+          <AttachHostForm
+            mode="add"
+            onSaved={() => { setAddingAttach(false); props.onRefresh() }}
+            onCancel={() => setAddingAttach(false)}
             onToast={props.onToast}
           />
         )}
@@ -911,12 +947,41 @@ export function WorkspacesView(props: {
       </div>
     </div>
     {configMachine !== undefined && (
-      <ConfigDialog
-        key={configMachine.id}
-        machine={configMachine}
-        onClose={() => setConfigDialogId(undefined)}
-        onSave={props.onSaveMachineConfig}
-      />
+      configMachine.source === 'attach' ? (
+        <div
+          className="drw-modal-mask"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setConfigDialogId(undefined)
+          }}
+        >
+          <div className="drw-modal" role="dialog" aria-modal="true" style={{ width: 'min(660px, 100%)' }}>
+            <div className="drw-modal-head">
+              <div>
+                <div className="drw-modal-title">{t('config.title', { name: configMachine.name })}</div>
+                <div className="drw-hint">{t('attach.form.editSubtitle')}</div>
+              </div>
+              <button className="drw-btn drw-btn-sm drw-btn-ghost" onClick={() => setConfigDialogId(undefined)}>✕</button>
+            </div>
+            <div className="drw-modal-body">
+              <AttachHostForm
+                key={configMachine.id}
+                mode="edit"
+                machine={configMachine}
+                onSaved={() => { setConfigDialogId(undefined); props.onRefresh() }}
+                onCancel={() => setConfigDialogId(undefined)}
+                onToast={props.onToast}
+              />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <ConfigDialog
+          key={configMachine.id}
+          machine={configMachine}
+          onClose={() => setConfigDialogId(undefined)}
+          onSave={props.onSaveMachineConfig}
+        />
+      )
     )}
     </>
   )

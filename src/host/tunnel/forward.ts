@@ -2,7 +2,9 @@ import net from 'node:net'
 
 import { ServiceError } from '../errors.js'
 import type { Translator } from '../i18n.js'
-import type { RemoteTransport } from '../transport.js'
+import type { RemoteChannel, RemoteTransport } from '../transport.js'
+
+export type TunnelChannelOpener = (port: number) => Promise<RemoteChannel>
 
 export function allocateLocalPort(t: Translator): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -24,20 +26,33 @@ export class Tunnel {
   private server: net.Server | undefined
   private readonly sockets = new Set<net.Socket>()
   private closed = false
+  private readonly opener: TunnelChannelOpener
+  private readonly t: Translator
+  private remotePortValue: number
 
   constructor(
     readonly localPort: number,
-    private readonly transport: RemoteTransport,
-    private remotePort: number,
-    private readonly t: Translator,
-  ) {}
+    source: RemoteTransport | TunnelChannelOpener,
+    remotePortOrTranslator: number | Translator,
+    translator?: Translator,
+  ) {
+    if (typeof source === 'function') {
+      this.opener = source
+      this.t = remotePortOrTranslator as Translator
+      this.remotePortValue = 0
+    } else {
+      this.opener = (port) => source.forwardOut('127.0.0.1', port)
+      this.t = translator as Translator
+      this.remotePortValue = remotePortOrTranslator as number
+    }
+  }
 
   get origin(): string {
     return `http://127.0.0.1:${this.localPort}`
   }
 
   get targetPort(): number {
-    return this.remotePort
+    return this.remotePortValue
   }
 
   start(): Promise<void> {
@@ -46,12 +61,11 @@ export class Tunnel {
         this.sockets.add(socket)
         socket.once('close', () => this.sockets.delete(socket))
         socket.on('error', () => socket.destroy())
-        if (this.closed || this.transport.isClosed) {
+        if (this.closed) {
           socket.destroy()
           return
         }
-        this.transport
-          .forwardOut('127.0.0.1', this.remotePort)
+        this.opener(this.remotePortValue)
           .then((channel) => {
             if (socket.destroyed) {
               channel.close()
@@ -91,7 +105,7 @@ export class Tunnel {
 
   /** After a remote runtime restart the listener stays; new connections target the new remote port. */
   setRemotePort(port: number): void {
-    this.remotePort = port
+    this.remotePortValue = port
     for (const socket of this.sockets) socket.destroy()
   }
 

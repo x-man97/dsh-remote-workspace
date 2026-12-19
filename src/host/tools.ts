@@ -604,10 +604,19 @@ export function registerRemoteTools(ctx: any, service: RemoteWorkspaceService, d
         runTool(exec, async (t) => {
           const planId = stringArg(args.planId, 'planId', t)
           const approvedBuilds = approvedBuildsArg(args.approvedBuilds, t)
-          await requireWriteApproval(ctx, exec, { reason: t('approval.reason.apply', { planId }), t })
+          const external = service.getPlanOwnership(planId, t) === 'attached'
+          await requireWriteApproval(ctx, exec, {
+            reason: external
+              ? t('approval.reason.applyExternal', { planId })
+              : t('approval.reason.apply', { planId }),
+            t,
+          })
           const opId = await service.applyPlan(
             planId,
-            approvedBuilds === undefined ? {} : { approvedBuilds },
+            {
+              ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
+              ...(external ? { confirmExternal: true } : {}),
+            },
             t,
           )
           const snapshot = await service.waitForOperation(
@@ -645,6 +654,9 @@ export function registerRemoteTools(ctx: any, service: RemoteWorkspaceService, d
       execute: (args: any, exec: any) =>
         runTool(exec, async (t) => {
           const machine = service.resolveMachineRef(stringArg(args.machine, 'machine', t), t)
+          if (machine.ownership === 'attached') {
+            throw new ServiceError('ATTACH_UNSUPPORTED_OPERATION', t('attach.error.unsupportedOperation'))
+          }
           const names = pluginNamesArg(args.plugins, t)
           const conflictPolicy = conflictPolicyArg(args.conflictPolicy, t) ?? 'keepRemote'
           if (args.syncConfig !== undefined && typeof args.syncConfig !== 'boolean') {
@@ -690,14 +702,17 @@ export function registerRemoteTools(ctx: any, service: RemoteWorkspaceService, d
       execute: (args: any, exec: any) =>
         runTool(exec, async (t) => {
           const machine = service.resolveMachineRef(stringArg(args.machine, 'machine', t), t)
+          const external = machine.ownership === 'attached'
           const names = pluginNamesArg(args.plugins, t)
           await requireWriteApproval(ctx, exec, {
-            reason: t('approval.reason.uninstall', { machine: machine.name, plugins: names.join(', ') }),
+            reason: external
+              ? t('approval.reason.uninstallExternal', { machine: machine.name, plugins: names.join(', ') })
+              : t('approval.reason.uninstall', { machine: machine.name, plugins: names.join(', ') }),
             t,
           })
           const inputs: PluginPlanInput[] = names.map((name) => ({ name, action: 'uninstall' }))
           const plan = await service.createPluginPlan(machine.id, inputs, undefined, t)
-          const opId = await service.applyPlan(plan.planId, {}, t)
+          const opId = await service.applyPlan(plan.planId, external ? { confirmExternal: true } : {}, t)
           const snapshot = await service.waitForOperation(
             opId,
             {

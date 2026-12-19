@@ -1,4 +1,4 @@
-import type { ApplyRequest, PlanRequest, Settings } from '../shared/types.js'
+import type { ApplyRequest, AttachHostInput, PlanRequest, RemoteDockerScanInput, Settings } from '../shared/types.js'
 import { ROUTE_PREFIX } from '../shared/types.js'
 import { ServiceError } from './errors.js'
 import type { LocalDownloadService } from './local-download.js'
@@ -136,6 +136,49 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
       }),
     },
     {
+      path: `${ROUTE_PREFIX}/attach-hosts`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => service.addAttachHost(body as unknown as AttachHostInput, t)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/attach-hosts/update`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const id = requireString(body, 'id', t)
+        return service.updateAttachHost(id, body as unknown as AttachHostInput, t)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/attach-hosts/remove`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        service.removeAttachHost(requireString(body, 'id', t), t)
+        return { removed: true }
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/local-docker/containers`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: handler(async () => service.listLocalDockerContainers()),
+    },
+    {
+      path: `${ROUTE_PREFIX}/remote-docker/containers`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const input: RemoteDockerScanInput = {
+          ...(body.ssh !== undefined ? { ssh: body.ssh as RemoteDockerScanInput['ssh'] } : {}),
+          ...(typeof body.password === 'string' ? { password: body.password } : {}),
+          ...(typeof body.attachHostId === 'string' ? { attachHostId: body.attachHostId } : {}),
+        }
+        return service.scanRemoteDockerContainers(input, t)
+      }),
+    },
+    {
       path: `${ROUTE_PREFIX}/machines/hidden`,
       methods: ['POST'],
       requestBody: 'buffered',
@@ -253,6 +296,7 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
           conflictPolicy: body.conflictPolicy === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote',
         }
         const autoApproveBuilds = body.autoApproveBuilds === true
+        const confirmExternal = body.confirmExternal === true
         const planId = typeof body.planId === 'string' && body.planId.trim() !== '' ? body.planId.trim() : undefined
         if (planId !== undefined) {
           const approvedBuilds = Array.isArray(body.approvedBuilds)
@@ -261,11 +305,12 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
           return {
             opId: await service.applyPlan(planId, {
               autoApproveBuilds,
+              confirmExternal,
               ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
             }, t),
           }
         }
-        return { opId: service.apply(machineId, request, { autoApproveBuilds }, t) }
+        return { opId: service.apply(machineId, request, { autoApproveBuilds, confirmExternal }, t) }
       }),
     },
     {

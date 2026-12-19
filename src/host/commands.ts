@@ -10,7 +10,7 @@ const MAX_WORKSPACE_LINES = 10
 const MAX_LOG_LINES = 10
 const MAX_OPS_LINES = 10
 
-const BOOLEAN_OPTIONS = new Set(['--config', '--no-config', '--data', '--no-data', '--overwrite'])
+const BOOLEAN_OPTIONS = new Set(['--config', '--no-config', '--data', '--no-data', '--overwrite', '--confirm-external'])
 const VALUE_OPTIONS = new Set(['--approve-builds'])
 
 function resolveHostLocale(): HostLocale {
@@ -227,7 +227,11 @@ function formatPlan(plan: PlanResult, t: Translator): string {
     )
   }
   for (const warning of plan.warnings) lines.push(t('cmd.planWarning', { warning }))
-  lines.push(t('cmd.planApplyHint', { planId: plan.planId }))
+  lines.push(
+    plan.external === true
+      ? t('cmd.planApplyHintExternal', { planId: plan.planId })
+      : t('cmd.planApplyHint', { planId: plan.planId }),
+  )
   return lines.join('\n')
 }
 
@@ -458,7 +462,7 @@ async function dispatch(service: RemoteWorkspaceService, invocation: any, t: Tra
   }
 
   if (subcommand === 'apply') {
-    assertOptions(parsed, ['--approve-builds'], t)
+    assertOptions(parsed, ['--approve-builds', '--confirm-external'], t)
     const planId = args[0]?.trim()
     if (planId === undefined || planId === '') {
       throw new ServiceError('INVALID_ARGUMENT', t('cmd.missingPlanId'))
@@ -471,7 +475,14 @@ async function dispatch(service: RemoteWorkspaceService, invocation: any, t: Tra
             .map((name) => name.trim())
             .filter((name) => name !== '')
         : undefined
-    const opId = await service.applyPlan(planId, approvedBuilds === undefined ? {} : { approvedBuilds }, t)
+    const opId = await service.applyPlan(
+      planId,
+      {
+        ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
+        ...(parsed.options.has('--confirm-external') ? { confirmExternal: true } : {}),
+      },
+      t,
+    )
     const snapshot = await service.waitForOperation(opId, { timeoutMs: 0 }, t)
     if (snapshot.state === 'error') {
       if (snapshot.errorCode === 'BUILD_APPROVAL_REQUIRED') {

@@ -10,6 +10,8 @@ export interface RemoteTab {
   machineName: string
   title: string
   url: string
+  /** Tab points at an attached external runtime (never offer "Stop runtime"). */
+  attached?: boolean
   lease?: string
   partition?: string
 }
@@ -406,9 +408,11 @@ export function RemoteWindow(props: {
             <button className="drw-shell-btn" onClick={() => props.onDisconnect(active)}>
               {t('common.disconnect')}
             </button>
-            <button className="drw-shell-btn drw-shell-btn-danger" onClick={() => props.onStopRuntime(active)}>
-              {t('common.stopRuntime')}
-            </button>
+            {active.attached !== true && (
+              <button className="drw-shell-btn drw-shell-btn-danger" onClick={() => props.onStopRuntime(active)}>
+                {t('common.stopRuntime')}
+              </button>
+            )}
           </div>
         )}
       </div>

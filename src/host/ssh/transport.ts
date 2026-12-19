@@ -345,6 +345,16 @@ export class SshTransport implements RemoteTransport {
     })
   }
 
+  /** Open a long-lived SSH exec channel with raw stdio (used by the remote Docker relay). */
+  openExec(command: string): Promise<RemoteChannel> {
+    return new Promise((resolve, reject) => {
+      this.conn.exec(command, (error, channel) => {
+        if (error !== undefined && error !== null) reject(new Error(error.message))
+        else resolve(channel as unknown as RemoteChannel)
+      })
+    })
+  }
+
   /**
    * Ask the SSH server to listen on remoteAddress:remotePort and hand each incoming channel
    * to `onConnect` (reverse tunnel, e.g. routing remote pnpm traffic to a local proxy).

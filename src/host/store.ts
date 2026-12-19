@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 
 import type {
+  AttachHostRecord,
   ConflictPolicy,
   CredentialMode,
   InstallNetwork,
@@ -9,6 +10,7 @@ import type {
   Settings,
   WindowMode,
 } from '../shared/types.js'
+import { normalizeAttachRecord } from './attach/config.js'
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultSyncConfig: true,
@@ -39,6 +41,7 @@ export interface HostOverride {
 
 export interface MachineSecretRecord {
   password?: string
+  token?: string
 }
 
 function normalizeHostOverrides(raw: unknown): Record<string, HostOverride> {
@@ -67,8 +70,14 @@ function normalizeMachineSecrets(raw: unknown): Record<string, MachineSecretReco
   const result: Record<string, MachineSecretRecord> = {}
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
-    const password = (value as Record<string, unknown>).password
-    if (typeof password === 'string' && password !== '') result[id] = { password }
+    const record = value as Record<string, unknown>
+    const password = record.password
+    const token = record.token
+    const entry: MachineSecretRecord = {
+      ...(typeof password === 'string' && password !== '' ? { password } : {}),
+      ...(typeof token === 'string' && token !== '' ? { token } : {}),
+    }
+    if (entry.password !== undefined || entry.token !== undefined) result[id] = entry
   }
   return result
 }
@@ -100,6 +109,7 @@ export class JsonFile<T> {
 
 export interface LocalStore {
   machines: JsonFile<ManualMachine[]>
+  attachHosts: JsonFile<AttachHostRecord[]>
   machineConfig: JsonFile<Record<string, MachineConfigRecord>>
   settings: JsonFile<Settings>
   knownHosts: JsonFile<Record<string, string>>
@@ -148,6 +158,19 @@ function normalizeSettings(raw: unknown): Settings {
 export function createLocalStore(dataDir: string): LocalStore {
   return {
     machines: new JsonFile<ManualMachine[]>(join(dataDir, 'machines.json'), () => [], (raw) => asArray<ManualMachine>(raw)),
+    attachHosts: new JsonFile<AttachHostRecord[]>(
+      join(dataDir, 'attach-hosts.json'),
+      () => [],
+      (raw) => {
+        if (!Array.isArray(raw)) return []
+        const records: AttachHostRecord[] = []
+        for (const item of raw) {
+          const record = normalizeAttachRecord(item)
+          if (record !== undefined) records.push(record)
+        }
+        return records
+      },
+    ),
     machineConfig: new JsonFile<Record<string, MachineConfigRecord>>(
       join(dataDir, 'machine-config.json'),
       () => ({}),

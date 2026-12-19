@@ -86,6 +86,14 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 - In "tunnel to local network" mode, if WSL has no Node yet, a Node archive is downloaded on the Windows host (built-in sources or the configured Node download source mirror) and uploaded/extracted to serve as relay and managed runtime; everything else is identical to SSH hosts.
 - Only appears on Windows hosts (`process.platform === 'win32'`); WSL2 is recommended.
 
+**Attach existing runtimes (new on this branch)** (design: [docs/attach-existing-runtime.md](docs/attach-existing-runtime.md))
+
+- Add an attach host from **+ Attach existing runtime** without installing, starting or modifying the external DSH first. Four carriers are available: SSH forward (`ssh-tcp`), local loopback port (`local-tcp`), remote Docker via SSH + `docker exec`, and local Docker via the local `docker` CLI + `docker exec`. An optional container-side target host covers instances that bind a container IP instead of container loopback.
+- Paste the external instance's launch URL (or raw launch token); it is stored write-only in the local secret store and never returned by the API or written to logs. An optional `DSH_HOME` enables a read-only workspace list on the host card.
+- Docker container candidates are discovered with `docker ps --no-trunc --format '{{json .}}'`: local containers are scanned when entering local Docker mode or refreshing; remote containers are scanned over SSH on **Scan remote containers**/refresh (saved configs auto-scan once). Candidates show name/short ID, image, state and ports; selection fills the container name, while manual input remains available as fallback.
+- Disconnecting or removing an attach host only tears down local resources. A missing stop button is intentional: the plugin never owns the external process. Attach hosts use the external instance's own model credentials/configuration and show no managed npm/credential settings.
+- On the Remote Plugins page, attach hosts allow only **install/uninstall** after a Plan preview and a separate explicit confirmation (the API requires `confirmExternal: true`; agent tools use the existing one-shot approval flow and `/remote-workspace apply` needs `--confirm-external` for attach plans). Config/data sync, plugin updates and backups remain disabled, and `restart-required` only tells you to restart the external runtime manually.
+
 **Agent tools & slash command** (implementation design: [docs/agent-tools-slash-commands.md](docs/agent-tools-slash-commands.md))
 
 - 13 agent tools registered when the local host composes `tools`: `remote_workspace_list/status/open/connect/disconnect/stop_runtime`, `remote_plugins_list`, `remote_plugin_plan/apply/sync/uninstall`, `remote_operation_status/cancel`. Read-only tools return structured JSON envelopes; write tools request DSH one-shot approval (same gate as `plugin_manager`, `danger-full-access` runs directly, everything else fails closed without approval) and never accept secrets.
@@ -269,6 +277,14 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 - 本地隧道（Windows → WSL）依赖 WSL localhost 转发（`localhostForwarding`，默认开启）；反向隧道（本地网络代理 / 本地凭据代理）由分发版内 Node 中继 helper 经同一条 Windows→WSL 连接复用，不依赖 WSL → Windows 出站网络或防火墙放行。
 - 「隧道到本地网络」模式下若 WSL 尚无 Node，会在本机下载 Node 压缩包（使用内置源或配置的 Node 下载源镜像）并上传解压作为中继与托管运行时；其余与 SSH 主机完全一致。
 - 仅在 Windows 本机（`process.platform === 'win32'`）出现；推荐 WSL2。
+
+**接入已有运行时（本分支新增）**（设计见 [docs/attach-existing-runtime.md](docs/attach-existing-runtime.md)）
+
+- 在工作区页点击 **+ 接入已有运行时**，无需先安装、启动或修改外部 DSH。支持四种接入方式：SSH 转发（`ssh-tcp`）、本机回环端口直连（`local-tcp`）、远程 Docker（SSH + `docker exec`）与本机 Docker（本机 `docker` CLI + `docker exec`）。容器模式可选填容器内目标地址，兼容只监听容器网卡 IP 而不是回环的真实实例。
+- 可粘贴外部实例的启动 URL（或直接填启动 token）；token 只写保存在本地密钥存储，状态接口不回显、不写入日志。可选的 `DSH_HOME` 用于在主机卡片只读列出已有工作区。
+- 容器候选通过 `docker ps --no-trunc --format '{{json .}}'` 发现：本机进入 Docker 模式或刷新时自动扫描；远程 Docker 在点击「扫描远程容器」/刷新时经 SSH 扫描，已保存配置打开时自动扫描一次。候选项显示名称/短 ID、镜像、状态与端口摘要，选择后自动填入容器名，仍可手动输入回退。
+- 断开或移除接入主机只清理本地资源；不显示「停止远端运行时」是有意设计：插件不拥有外部进程。接入实例使用自身已有的模型凭据与配置，不显示托管专属的 npm/凭据配置。
+- 远程插件页对接入实例仅允许 **安装/卸载**：先显示 Plan 预览，再经独立的显式确认框（服务端要求 `confirmExternal: true`）。agent 工具走现有一致性审批，`/remote-workspace apply` 对接入计划要求 `--confirm-external`。配置/数据同步、插件更新与备份保持禁用；遇到 `restart-required` 只提示用户手动重启外部实例，不会自动重启。
 
 **Agent 工具与 slash 命令**（实现设计见 [docs/agent-tools-slash-commands.md](docs/agent-tools-slash-commands.md)）
 

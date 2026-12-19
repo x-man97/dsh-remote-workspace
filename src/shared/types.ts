@@ -41,6 +41,93 @@ export interface ManualMachine {
   createdAt: number
 }
 
+export type MachineOwnership = 'managed' | 'attached'
+
+export interface AttachSshConfig {
+  host: string
+  port: number
+  user: string
+  identityFile?: string
+}
+
+export type AttachCarrierConfig =
+  | {
+      kind: 'ssh-tcp'
+      /** Target host resolved on the SSH server side. */
+      targetHost: string
+      targetPort: number
+    }
+  | {
+      kind: 'local-tcp'
+      /** Always connects to local 127.0.0.1:targetPort. */
+      targetPort: number
+    }
+  | {
+      kind: 'docker-exec'
+      via: 'ssh' | 'local'
+      container: string
+      /** Address inside the container's network namespace; defaults to 127.0.0.1. */
+      targetHost?: string
+      targetPort: number
+      nodePath?: string
+    }
+
+export interface AttachHostRecord {
+  id: string
+  name: string
+  createdAt: number
+  /** Required for ssh-tcp and docker-exec via ssh. */
+  ssh?: AttachSshConfig
+  carrier: AttachCarrierConfig
+  /** Optional DSH_HOME inside the carrier namespace, used only for read-only workspace listing. */
+  dshHome?: string
+}
+
+export interface AttachHostInput {
+  name?: string
+  ssh?: Partial<AttachSshConfig>
+  carrier: AttachCarrierConfig
+  dshHome?: string
+  /** Write-only: new launch token or a full launch URL containing ?token=. */
+  token?: string
+  launchUrl?: string
+  password?: string
+  clearToken?: boolean
+  clearPassword?: boolean
+}
+
+export type DockerDiscoveryReason =
+  | 'DOCKER_CLI_UNAVAILABLE'
+  | 'DOCKER_DAEMON_UNAVAILABLE'
+  | 'DOCKER_PERMISSION_DENIED'
+  | 'DOCKER_TIMEOUT'
+  | 'DOCKER_SCAN_FAILED'
+  | 'SSH_UNREACHABLE'
+  | 'SSH_AUTH_FAILED'
+
+export interface DockerContainerCandidate {
+  id: string
+  shortId: string
+  name: string
+  image: string
+  state: string
+  status: string
+  ports: string
+}
+
+export interface DockerDiscoveryResult {
+  available: boolean
+  containers: DockerContainerCandidate[]
+  reason?: DockerDiscoveryReason
+  message?: string
+}
+
+export interface RemoteDockerScanInput {
+  ssh?: Partial<AttachSshConfig>
+  password?: string
+  attachHostId?: string
+}
+
 export interface MachineInfo {
   id: string
   name: string
@@ -48,9 +135,14 @@ export interface MachineInfo {
   port: number
   user: string
   identityFile?: string
-  source: 'ssh-config' | 'manual' | 'wsl'
+  source: 'ssh-config' | 'manual' | 'wsl' | 'attach'
+  ownership: MachineOwnership
   /** WSL distribution name when source === 'wsl'. */
   distro?: string
+  /** Present when source === 'attach'. Never contains secrets. */
+  attach?: { carrier: AttachCarrierConfig; dshHome?: string }
+  /** An attach host has a saved launch token (the token itself is never returned to clients). */
+  hasToken?: boolean
   localPort?: number
   installNetwork: InstallNetwork
   npmRegistry?: string
@@ -213,6 +305,8 @@ export interface PlanResult {
   planId: string
   /** Epoch ms after which the stored plan is rejected and must be regenerated. */
   expiresAt: number
+  /** True when the plan targets an attached external runtime. */
+  external?: boolean
 }
 
 export interface ApplyRequest {
@@ -220,6 +314,8 @@ export interface ApplyRequest {
   planId?: string
   plugins: PlanSelection[]
   conflictPolicy: ConflictPolicy
+  /** Explicit user confirmation required for mutating an attached external runtime. */
+  confirmExternal?: boolean
 }
 
 export interface OpStep {
@@ -282,6 +378,7 @@ export interface UiOpenRemotePayload {
   url: string
   localPort: number
   windowMode: WindowMode
+  attached?: boolean
   workspace?: { id: string; title: string; path: string }
 }
 

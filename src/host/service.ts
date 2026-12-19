@@ -4,11 +4,16 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import type {
   ApplyRequest,
+  AttachCarrierConfig,
+  AttachHostInput,
+  AttachHostRecord,
+  AttachSshConfig,
   ConflictPolicy,
   CredentialMode,
   CredentialStatus,
   InstallNetwork,
   LocalBundleInfo,
+  DockerDiscoveryResult,
   MachineAddInput,
   MachineConnectionPatch,
   MachineInfo,
@@ -28,6 +33,7 @@ import type {
   RemotePluginsView,
   Settings,
   RemoteWorkspaceInfo,
+  RemoteDockerScanInput,
   UiEventsResponse,
   WindowMode,
 } from '../shared/types.js'
@@ -86,10 +92,24 @@ import { errorMessage, randomId, shq } from './util.js'
 import { UiEventBus } from './ui-events.js'
 import { listWslDistros } from './wsl/distros.js'
 import { WslTransport } from './wsl/transport.js'
+import {
+  carrierKindLabel,
+  carrierNeedsSsh,
+  normalizeSshConfig,
+  parseAttachHostInput,
+} from './attach/config.js'
+import { createAttachCarrier, readAttachDshFile, type AttachCarrier } from './attach/carrier.js'
+import { discoverLocalDockerContainers, discoverRemoteDockerContainers } from './attach/docker-discovery.js'
 
 interface MachineSession {
   status: MachineStatus
+  ownership?: 'managed' | 'attached'
   transport?: RemoteTransport
+  attachHost?: AttachHostRecord
+  attachCarrier?: AttachCarrier
+  attachToken?: string
+  attachRemotePort?: number
+  attachSsh?: SshTransport
   proxyTunnel?: RemoteProxyTunnel
   credentialProxy?: LocalCredentialProxy
   credentialForward?: ReverseForward
@@ -114,6 +134,8 @@ export interface ApplyExtras {
   approvedBuilds?: string[]
   /** Stored plan this operation was started from (recorded in the snapshot result). */
   planId?: string
+  /** Explicit confirmation for mutating an attached external runtime. */
+  confirmExternal?: boolean
 }
 
 export interface PluginPlanInput {
@@ -283,6 +305,10 @@ export class RemoteWorkspaceService {
       const password = machineSecrets[id]?.password
       return typeof password === 'string' && password !== ''
     }
+    const hasToken = (id: string): boolean => {
+      const token = machineSecrets[id]?.token
+      return typeof token === 'string' && token !== ''
+    }
     const configOf = (id: string): MachineConfig => {
       const record = configs[id]
       const credentialMode: CredentialMode =
@@ -309,6 +335,7 @@ export class RemoteWorkspaceService {
         port: 0,
         user: '',
         source: 'wsl',
+        ownership: 'managed',
         distro: distro.name,
         ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
         ...configOf(id),
@@ -327,6 +354,7 @@ export class RemoteWorkspaceService {
         user: override?.user ?? host.user,
         ...(identityFile === undefined ? {} : { identityFile }),
         source: 'ssh-config',
+        ownership: 'managed',
         ...(ports[id] === undefined ? {} : { localPort: ports[id] }),
         ...configOf(id),
         ...(hiddenHosts.has(id) ? { hidden: true } : {}),
@@ -342,10 +370,32 @@ export class RemoteWorkspaceService {
         user: machine.user,
         ...(machine.identityFile === undefined ? {} : { identityFile: machine.identityFile }),
         source: 'manual',
+        ownership: 'managed',
         ...(machine.localPort === undefined ? {} : { localPort: machine.localPort }),
         ...configOf(machine.id),
         ...(hiddenHosts.has(machine.id) ? { hidden: true } : {}),
         ...(hasPassword(machine.id) ? { hasPassword: true } : {}),
+      })
+    }
+    for (const record of this.store.attachHosts.load()) {
+      result.push({
+        id: record.id,
+        name: record.name,
+        host: record.ssh?.host ?? '',
+        port: record.ssh?.port ?? 0,
+        user: record.ssh?.user ?? '',
+        ...(record.ssh?.identityFile === undefined ? {} : { identityFile: record.ssh.identityFile }),
+        source: 'attach',
+        ownership: 'attached',
+        attach: {
+          carrier: record.carrier,
+          ...(record.dshHome === undefined ? {} : { dshHome: record.dshHome }),
+        },
+        ...(ports[record.id] === undefined ? {} : { localPort: ports[record.id] }),
+        ...configOf(record.id),
+        ...(hiddenHosts.has(record.id) ? { hidden: true } : {}),
+        ...(hasPassword(record.id) ? { hasPassword: true } : {}),
+        ...(hasToken(record.id) ? { hasToken: true } : {}),
       })
     }
     return result
@@ -485,6 +535,9 @@ export class RemoteWorkspaceService {
   updateMachineConnection(machineId: string, input: MachineConnectionPatch, t: Translator): MachineInfo {
     const machine = this.resolveMachine(machineId, t)
     if (machine.source === 'wsl') throw new ServiceError('NOT_EDITABLE', t('error.notEditable'))
+    if (machine.ownership === 'attached') {
+      throw new ServiceError('ATTACH_UNSUPPORTED_OPERATION', t('attach.error.unsupportedOperation'))
+    }
     let name: string | undefined
     if (input.name !== undefined) {
       name = input.name.trim()
@@ -558,16 +611,134 @@ export class RemoteWorkspaceService {
     return this.resolveMachine(machineId, t)
   }
 
+  private getAttachRecord(machineId: string, t: Translator): AttachHostRecord {
+    const record = this.store.attachHosts.load().find((item) => item.id === machineId)
+    if (record === undefined) throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: machineId }))
+    return record
+  }
+
+  private applyAttachSecrets(
+    machineId: string,
+    parsed: { password?: string; clearPassword: boolean; token?: string; clearToken: boolean },
+  ): void {
+    if (
+      parsed.password === undefined &&
+      !parsed.clearPassword &&
+      parsed.token === undefined &&
+      !parsed.clearToken
+    ) {
+      return
+    }
+    const secrets = this.store.machineSecrets.load()
+    const next = { ...(secrets[machineId] ?? {}) }
+    if (parsed.clearPassword) delete next.password
+    if (parsed.password !== undefined) next.password = parsed.password
+    if (parsed.clearToken) delete next.token
+    if (parsed.token !== undefined) next.token = parsed.token
+    if (next.password === undefined && next.token === undefined) delete secrets[machineId]
+    else secrets[machineId] = next
+    this.store.machineSecrets.save(secrets)
+  }
+
+  addAttachHost(input: AttachHostInput, t: Translator): MachineInfo {
+    const parsed = parseAttachHostInput(input, undefined, t)
+    const records = this.store.attachHosts.load()
+    records.push(parsed.record)
+    this.store.attachHosts.save(records)
+    this.applyAttachSecrets(parsed.record.id, parsed)
+    return this.resolveMachine(parsed.record.id, t)
+  }
+
+  updateAttachHost(machineId: string, input: AttachHostInput, t: Translator): MachineInfo {
+    const existing = this.getAttachRecord(machineId, t)
+    const parsed = parseAttachHostInput(input, existing, t)
+    const records = this.store.attachHosts.load()
+    const index = records.findIndex((item) => item.id === machineId)
+    if (index === -1) throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: machineId }))
+    records[index] = parsed.record
+    this.store.attachHosts.save(records)
+    this.applyAttachSecrets(machineId, parsed)
+    const carrierChanged =
+      JSON.stringify(existing.carrier) !== JSON.stringify(parsed.record.carrier) ||
+      JSON.stringify(existing.ssh ?? null) !== JSON.stringify(parsed.record.ssh ?? null)
+    const secretsChanged =
+      parsed.password !== undefined ||
+      parsed.clearPassword ||
+      parsed.token !== undefined ||
+      parsed.clearToken
+    if (carrierChanged || secretsChanged) this.disconnect(machineId)
+    return this.resolveMachine(machineId, t)
+  }
+
+  removeAttachHost(machineId: string, t: Translator): void {
+    this.getAttachRecord(machineId, t)
+    this.disconnect(machineId)
+    this.store.attachHosts.save(this.store.attachHosts.load().filter((item) => item.id !== machineId))
+    this.deleteMachineSecret(machineId)
+    const hidden = this.store.hiddenHosts.load()
+    if (hidden.includes(machineId)) this.store.hiddenHosts.save(hidden.filter((id) => id !== machineId))
+    const ports = this.store.ports.load()
+    if (ports[machineId] !== undefined) {
+      delete ports[machineId]
+      this.store.ports.save(ports)
+    }
+  }
+
+  private sameSsh(left: AttachSshConfig, right: AttachSshConfig): boolean {
+    return (
+      left.host === right.host &&
+      left.port === right.port &&
+      left.user === right.user &&
+      (left.identityFile ?? '') === (right.identityFile ?? '')
+    )
+  }
+
+  /** Read-only discovery of docker containers on this machine. */
+  listLocalDockerContainers(): Promise<DockerDiscoveryResult> {
+    return discoverLocalDockerContainers()
+  }
+
+  /** Read-only discovery of docker containers over SSH; never persists the supplied password. */
+  async scanRemoteDockerContainers(input: RemoteDockerScanInput, t: Translator): Promise<DockerDiscoveryResult> {
+    const attachHostId =
+      typeof input.attachHostId === 'string' && input.attachHostId.trim() !== '' ? input.attachHostId.trim() : undefined
+    const saved =
+      attachHostId === undefined
+        ? undefined
+        : this.store.attachHosts.load().find((item) => item.id === attachHostId)
+    let ssh: AttachSshConfig | undefined
+    if (input.ssh !== undefined) ssh = normalizeSshConfig(input.ssh)
+    else if (saved?.ssh !== undefined) ssh = saved.ssh
+    if (ssh === undefined) throw new ServiceError('INVALID_ATTACH_CONFIG', t('attach.error.invalidConfig'))
+    let password: string | undefined =
+      typeof input.password === 'string' && input.password !== '' ? input.password : undefined
+    if (password === undefined && saved?.ssh !== undefined && this.sameSsh(saved.ssh, ssh)) {
+      password = this.store.machineSecrets.load()[saved.id]?.password
+    }
+    return discoverRemoteDockerContainers({
+      ssh,
+      ...(password === undefined || password === '' ? {} : { password }),
+      knownHosts: this.store.knownHosts.load(),
+      onNewHostKey: (fingerprint) => {
+        const known = this.store.knownHosts.load()
+        known[`${ssh!.host}:${ssh!.port}`] = fingerprint
+        this.store.knownHosts.save(known)
+      },
+      t,
+    })
+  }
+
   private saveMachinePassword(machineId: string, password: string | undefined): void {
     if (password === undefined) return
     const secrets = this.store.machineSecrets.load()
     if (password === '') {
-      if (secrets[machineId] === undefined) return
-      delete secrets[machineId]
-      this.store.machineSecrets.save(secrets)
-      return
+      const current = secrets[machineId]
+      if (current === undefined) return
+      delete current.password
+      if (current.token === undefined || current.token === '') delete secrets[machineId]
+    } else {
+      secrets[machineId] = { ...(secrets[machineId] ?? {}), password }
     }
-    secrets[machineId] = { password }
     this.store.machineSecrets.save(secrets)
   }
 
@@ -620,14 +791,19 @@ export class RemoteWorkspaceService {
 
   /** Workspaces already present in the remote DSH runtime (read from its workspace storage). */
   async getRemoteWorkspaces(machineId: string, t: Translator): Promise<RemoteWorkspaceInfo[]> {
-    const session = this.requireSession(machineId, t)
-    const sftp = await session.transport!.sftp()
-    let raw: string
-    try {
-      raw = (await sftp.readFile(posix.join(session.paths!.homeDir, 'storages', 'workspace.json'))).toString('utf8')
-    } catch {
-      return []
+    const session = this.requireConnectedSession(machineId, t)
+    let raw: string | undefined
+    if (session.attachHost !== undefined) {
+      raw = await readAttachDshFile(this.getAttachRecord(machineId, t), 'storages/workspace.json', session.attachSsh)
+    } else {
+      try {
+        const sftp = await session.transport!.sftp()
+        raw = (await sftp.readFile(posix.join(session.paths!.homeDir, 'storages', 'workspace.json'))).toString('utf8')
+      } catch {
+        return []
+      }
     }
+    if (raw === undefined) return []
     try {
       const parsed = JSON.parse(raw) as {
         global?: { workspaceIds?: unknown }
@@ -894,7 +1070,10 @@ export class RemoteWorkspaceService {
     },
     t: Translator,
   ): MachineInfo {
-    this.resolveMachine(machineId, t)
+    const target = this.resolveMachine(machineId, t)
+    if (target.ownership === 'attached') {
+      throw new ServiceError('ATTACH_UNSUPPORTED_OPERATION', t('attach.error.unsupportedOperation'))
+    }
     const next = this.resolveMachineConfigPatch(this.machineConfigFor(machineId), input, t)
     const configs = this.store.machineConfig.load()
     configs[machineId] = {
@@ -1370,6 +1549,203 @@ export class RemoteWorkspaceService {
     }
   }
 
+  private async connectAttachSsh(
+    machineId: string,
+    record: AttachHostRecord,
+    t: Translator,
+    signal?: AbortSignal,
+  ): Promise<SshTransport> {
+    const ssh = record.ssh
+    if (ssh === undefined) throw new ServiceError('INVALID_ATTACH_CONFIG', t('attach.error.invalidConfig'))
+    const knownHosts = this.store.knownHosts.load()
+    const password = this.store.machineSecrets.load()[machineId]?.password
+    return SshTransport.connect(
+      {
+        host: ssh.host,
+        port: ssh.port,
+        user: ssh.user,
+        ...(ssh.identityFile === undefined ? {} : { identityFile: ssh.identityFile }),
+        ...(password === undefined || password === '' ? {} : { password }),
+      },
+      {
+        knownHosts,
+        t,
+        ...(signal === undefined ? {} : { signal }),
+        onNewHostKey: (fingerprint) => {
+          const next = this.store.knownHosts.load()
+          next[`${ssh.host}:${ssh.port}`] = fingerprint
+          this.store.knownHosts.save(next)
+        },
+      },
+    )
+  }
+
+  private mapAttachProbeError(error: unknown, t: Translator): ServiceError {
+    if (error instanceof ServiceError) return error
+    if (error instanceof RemoteApiError) {
+      if (error.code === 'AUTH_FAILED' || error.code === 'REMOTE_AUTH') {
+        return new ServiceError('ATTACH_AUTH_FAILED', t('attach.error.authFailed'))
+      }
+      if (error.code === 'TRANSPORT') {
+        return new ServiceError('ATTACH_UNREACHABLE', t('attach.error.unreachable', { message: error.message }))
+      }
+      return new ServiceError('ATTACH_PROTOCOL_UNSUPPORTED', t('attach.error.protocolUnsupported', { message: error.message }))
+    }
+    return new ServiceError('ATTACH_UNREACHABLE', t('attach.error.unreachable', { message: errorMessage(error) }))
+  }
+
+  /** Connect to an already-running external DSH runtime without provisioning or restarting it. */
+  private async ensureAttached(machineId: string, op: OperationHandle | undefined, t: Translator): Promise<MachineSession> {
+    const machine = this.resolveMachine(machineId, t)
+    const record = this.getAttachRecord(machineId, t)
+    const existing = this.sessions.get(machineId)
+    if (
+      existing !== undefined &&
+      existing.status.state === 'connected' &&
+      existing.ownership === 'attached' &&
+      existing.attachCarrier !== undefined &&
+      existing.attachToken !== undefined &&
+      existing.tunnel !== undefined &&
+      existing.api !== undefined
+    ) {
+      op?.log(t('connect.log.reuse'))
+      return existing
+    }
+    const token = this.store.machineSecrets.load()[machineId]?.token
+    const session: MachineSession = {
+      status: { machineId, state: 'checking', updatedAt: now() },
+      ownership: 'attached',
+      attachHost: record,
+    }
+    this.sessions.set(machineId, session)
+    const stepLink = op?.addStep(t('attach.step.link'))
+    const stepGateway = op?.addStep(t('attach.step.gateway'))
+    const throwIfAborted = (): void => {
+      if (op?.signal.aborted === true) throw new ServiceError('ABORTED', t('connect.error.aborted'))
+    }
+    let sshTransport: SshTransport | undefined
+    let carrier: AttachCarrier | undefined
+    let tunnel: Tunnel | undefined
+    try {
+      if (token === undefined || token === '') {
+        throw new ServiceError('ATTACH_TOKEN_MISSING', t('attach.error.tokenMissing'))
+      }
+      throwIfAborted()
+      op?.step(stepLink ?? '', 'running')
+      const needsSsh = carrierNeedsSsh(record.carrier)
+      if (needsSsh) {
+        try {
+          sshTransport = await this.connectAttachSsh(machineId, record, t, op?.signal)
+        } catch (error) {
+          if (op?.signal.aborted === true) throw new ServiceError('ABORTED', t('connect.error.aborted'))
+          throw new ServiceError('ATTACH_SSH_FAILED', t('attach.error.sshFailed', { message: errorMessage(error) }))
+        }
+        throwIfAborted()
+        session.transport = sshTransport
+        session.attachSsh = sshTransport
+      }
+      op?.log(
+        needsSsh
+          ? t('attach.log.linked', { target: `${record.ssh!.user}@${record.ssh!.host}:${record.ssh!.port}` })
+          : t('attach.log.localLink'),
+      )
+      op?.step(stepLink ?? '', 'done', carrierKindLabel(record.carrier))
+      throwIfAborted()
+      op?.step(stepGateway ?? '', 'running')
+      this.setStatus(session, 'tunnelling')
+      try {
+        carrier = await createAttachCarrier(record, sshTransport)
+      } catch (error) {
+        throw new ServiceError('ATTACH_CARRIER_FAILED', t('attach.error.carrierFailed', { message: errorMessage(error) }))
+      }
+      throwIfAborted()
+      session.attachCarrier = carrier
+      const targetPort = record.carrier.targetPort
+      const ports = this.store.ports.load()
+      let localPort: number | undefined = ports[machineId]
+      let started = false
+      let lastError: unknown
+      for (let attempt = 0; attempt < 4 && !started; attempt += 1) {
+        throwIfAborted()
+        const candidatePort: number =
+          typeof localPort === 'number' && localPort > 0 ? localPort : await allocateLocalPort(t)
+        try {
+          tunnel = new Tunnel(candidatePort, () => carrier!.openChannel(record.carrier.targetPort), t)
+          await tunnel.start()
+          localPort = candidatePort
+          started = true
+        } catch (error) {
+          lastError = error
+          tunnel = undefined
+          if (error instanceof ServiceError && error.code === 'PORT_IN_USE') {
+            // Unlike managed hosts, an attached runtime never needs a restart when the local port changes.
+            if (ports[machineId] !== undefined) {
+              delete ports[machineId]
+              this.store.ports.save(ports)
+            }
+            localPort = undefined
+            continue
+          }
+          throw error
+        }
+      }
+      if (!started || tunnel === undefined || localPort === undefined) {
+        throw new ServiceError(
+          'ATTACH_UNREACHABLE',
+          t('attach.error.unreachable', { message: lastError === undefined ? 'local tunnel failed' : errorMessage(lastError) }),
+        )
+      }
+      session.tunnel = tunnel
+      this.saveLocalPortForAttach(machineId, localPort)
+      this.setStatus(session, 'tunnelling', undefined, { localPort, remotePort: record.carrier.targetPort })
+      op?.log(t('attach.log.gateway', { local: localPort }))
+      let api: RemoteApi
+      try {
+        api = await RemoteApi.connect(localPort, token, t, 15000)
+        await api.rpc('pluginManager/listBundles', {}, t, 20000)
+      } catch (error) {
+        throw this.mapAttachProbeError(error, t)
+      }
+      throwIfAborted()
+      session.api = api
+      session.attachToken = token
+      session.attachRemotePort = targetPort
+      this.setStatus(session, 'connected', undefined, {
+        localPort,
+        remotePort: targetPort,
+      })
+      op?.step(stepGateway ?? '', 'done', t('attach.detail.tunnel', { local: localPort, remote: targetPort }))
+      op?.log(t('attach.log.connected', { name: machine.name }))
+      return session
+    } catch (error) {
+      if (tunnel !== undefined) await tunnel.close().catch(() => undefined)
+      if (carrier !== undefined) await carrier.close().catch(() => undefined)
+      if (sshTransport !== undefined && !sshTransport.isClosed) sshTransport.end()
+      session.transport = undefined
+      session.attachSsh = undefined
+      session.attachCarrier = undefined
+      session.tunnel = undefined
+      session.api = undefined
+      session.attachToken = undefined
+      session.attachRemotePort = undefined
+      const finalError = op?.signal.aborted === true ? new ServiceError('ABORTED', t('connect.error.aborted')) : error
+      this.setStatus(session, 'failed', errorMessage(finalError))
+      for (const stepId of [stepLink, stepGateway]) {
+        if (stepId === undefined) continue
+        const st = op?.snapshot.steps.find((item) => item.id === stepId)
+        if (st?.state === 'running') op?.step(stepId, 'error')
+      }
+      throw finalError
+    }
+  }
+
+  private saveLocalPortForAttach(machineId: string, localPort: number): void {
+    const ports = this.store.ports.load()
+    if (ports[machineId] === localPort) return
+    ports[machineId] = localPort
+    this.store.ports.save(ports)
+  }
+
   connect(machineId: string, t: Translator): string {
     const machine = this.resolveMachine(machineId, t)
     this.assertNoRunningOp(machine, t)
@@ -1378,7 +1754,8 @@ export class RemoteWorkspaceService {
       t('op.connect', { name: machine.name }),
       machineId,
       async (handle) => {
-        await this.ensureConnected(machineId, handle, t)
+        if (machine.ownership === 'attached') await this.ensureAttached(machineId, handle, t)
+        else await this.ensureConnected(machineId, handle, t)
         return { machineId }
       },
       t,
@@ -1402,12 +1779,16 @@ export class RemoteWorkspaceService {
     if (session.credentialForward !== undefined) void session.credentialForward.close()
     if (session.credentialProxy !== undefined) void session.credentialProxy.close()
     if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
+    if (session.attachCarrier !== undefined) void session.attachCarrier.close().catch(() => undefined)
     if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
     this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
   }
 
   stopRuntime(machineId: string, t: Translator): string {
     const machine = this.resolveMachine(machineId, t)
+    if (machine.ownership === 'attached') {
+      throw new ServiceError('NOT_MANAGED', t('attach.error.notManaged'))
+    }
     this.assertNoRunningOp(machine, t)
     return this.ops.start(
       'stop',
@@ -1447,30 +1828,25 @@ export class RemoteWorkspaceService {
 
   async openWindow(machineId: string, t: Translator): Promise<OpenWindowResult> {
     const session = this.sessions.get(machineId)
-    if (
-      session === undefined ||
-      session.status.state !== 'connected' ||
-      session.tunnel === undefined ||
-      session.run === undefined
-    ) {
+    const token = session?.attachToken ?? session?.run?.token
+    if (session === undefined || session.status.state !== 'connected' || session.tunnel === undefined || token === undefined) {
       throw new ServiceError('NOT_CONNECTED', t('error.notConnected'))
     }
     return {
       machineId,
-      url: `${session.tunnel.origin}/?token=${encodeURIComponent(session.run.token)}`,
+      url: `${session.tunnel.origin}/?token=${encodeURIComponent(token)}`,
       localPort: session.tunnel.localPort,
     }
   }
 
   private isConnected(machineId: string): boolean {
     const session = this.sessions.get(machineId)
+    if (session === undefined || session.status.state !== 'connected') return false
+    if (session.tunnel === undefined || session.api === undefined) return false
+    if (session.attachHost !== undefined) return session.attachCarrier !== undefined && session.attachToken !== undefined
     return (
-      session !== undefined &&
-      session.status.state === 'connected' &&
       session.transport !== undefined &&
       !session.transport.isClosed &&
-      session.tunnel !== undefined &&
-      session.api !== undefined &&
       session.run !== undefined
     )
   }
@@ -1525,6 +1901,7 @@ export class RemoteWorkspaceService {
       url: opened.url,
       localPort: opened.localPort,
       windowMode,
+      ...(machine.ownership === 'attached' ? { attached: true } : {}),
       ...(workspace === undefined ? {} : { workspace }),
     })
     return {
@@ -1624,6 +2001,22 @@ export class RemoteWorkspaceService {
 
   // ── remote plugin management ───────────────────────────────────────────
 
+  private requireConnectedSession(
+    machineId: string,
+    t: Translator,
+  ): MachineSession & { api: RemoteApi; tunnel: Tunnel } {
+    const session = this.sessions.get(machineId)
+    if (
+      session === undefined ||
+      session.status.state !== 'connected' ||
+      session.api === undefined ||
+      session.tunnel === undefined
+    ) {
+      throw new ServiceError('NOT_CONNECTED', t('error.notConnected'))
+    }
+    return session as MachineSession & { api: RemoteApi; tunnel: Tunnel }
+  }
+
   private requireSession(
     machineId: string,
     t: Translator,
@@ -1634,6 +2027,7 @@ export class RemoteWorkspaceService {
       session.status.state !== 'connected' ||
       session.api === undefined ||
       session.tunnel === undefined ||
+      session.attachHost !== undefined ||
       session.run === undefined ||
       session.paths === undefined ||
       session.runtime === undefined ||
@@ -1646,7 +2040,7 @@ export class RemoteWorkspaceService {
   }
 
   async getRemotePluginsView(machineId: string, t: Translator): Promise<RemotePluginsView> {
-    const session = this.requireSession(machineId, t)
+    const session = this.requireConnectedSession(machineId, t)
     const local = await listLocalBundles(this.ctx, this.paths, t.locale)
     let remote: RemoteBundleInfo[] = []
     try {
@@ -1659,8 +2053,33 @@ export class RemoteWorkspaceService {
     return { machineId, local, remote, rows, remoteConnected: true }
   }
 
+  private sanitizePluginRequest(
+    machineId: string,
+    request: PlanRequest,
+    t: Translator,
+  ): { attached: boolean; request: PlanRequest } {
+    const machine = this.resolveMachine(machineId, t)
+    if (machine.ownership !== 'attached') return { attached: false, request }
+    const plugins: PlanSelection[] = request.plugins.map((selection) => {
+      if (selection.action !== 'install' && selection.action !== 'uninstall') {
+        throw new ServiceError('ATTACH_UNSUPPORTED_OPERATION', t('attach.error.unsupportedOperation'))
+      }
+      return { ...selection, syncConfig: false, syncData: false }
+    })
+    return {
+      attached: true,
+      request: {
+        conflictPolicy: request.conflictPolicy,
+        plugins,
+      },
+    }
+  }
+
   async plan(machineId: string, request: PlanRequest, t: Translator): Promise<PlanResult> {
-    const session = this.requireSession(machineId, t)
+    const session = this.requireConnectedSession(machineId, t)
+    const checked = this.sanitizePluginRequest(machineId, request, t)
+    const safeRequest = checked.request
+    const attached = checked.attached
     const local = await listLocalBundles(this.ctx, this.paths, t.locale)
     const remote = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
     const localByName = new Map(local.map((item) => [item.name, item]))
@@ -1668,12 +2087,13 @@ export class RemoteWorkspaceService {
     const patchPath = join(this.paths.profileDir, 'cordis.patch.yml')
     const items: PlanItem[] = []
     const warnings: string[] = []
-    for (const selection of request.plugins) {
+    if (attached) warnings.push(t('plan.warningExternal'))
+    for (const selection of safeRequest.plugins) {
       const localBundle = localByName.get(selection.name)
       const remoteBundle = remoteByName.get(selection.name)
       const notes: string[] = []
-      const configEntries = selection.action === 'uninstall' ? [] : readLocalPatchEntries(patchPath, selection.name)
-      const dataFiles = selection.action === 'uninstall' ? [] : collectDataPlan(this.paths, selection.name, t)
+      const configEntries = attached || selection.action === 'uninstall' ? [] : readLocalPatchEntries(patchPath, selection.name)
+      const dataFiles = attached || selection.action === 'uninstall' ? [] : collectDataPlan(this.paths, selection.name, t)
       const dataTotalBytes = dataFiles
         .filter((file) => file.skipped === undefined)
         .reduce((sum, file) => sum + file.size, 0)
@@ -1702,10 +2122,12 @@ export class RemoteWorkspaceService {
             canInstall = false
           } else {
             notes.push(
-              t('plan.note.installVia', {
-                spec: resolved.spec,
-                network: this.networkLabel(this.machineConfigFor(machineId).installNetwork, t),
-              }),
+              attached
+                ? t('plan.note.installViaExternal', { spec: resolved.spec })
+                : t('plan.note.installVia', {
+                    spec: resolved.spec,
+                    network: this.networkLabel(this.machineConfigFor(machineId).installNetwork, t),
+                  }),
             )
           }
         }
@@ -1751,8 +2173,14 @@ export class RemoteWorkspaceService {
     const fingerprint = computePlanFingerprint(remote, this.machineConfigFor(machineId))
     const record = this.plans.create(
       machineId,
-      request,
-      { machineId, conflictPolicy: request.conflictPolicy, items, warnings },
+      safeRequest,
+      {
+        machineId,
+        conflictPolicy: safeRequest.conflictPolicy,
+        items,
+        warnings,
+        ...(attached ? { external: true } : {}),
+      },
       fingerprint,
     )
     return record.result
@@ -1765,6 +2193,7 @@ export class RemoteWorkspaceService {
     options: { conflictPolicy?: ConflictPolicy } | undefined,
     t: Translator,
   ): Promise<PlanResult> {
+    const attached = this.resolveMachine(machineId, t).ownership === 'attached'
     const view = await this.getRemotePluginsView(machineId, t)
     const rowsByName = new Map(view.rows.map((row) => [row.name, row]))
     const settings = this.getSettings()
@@ -1773,7 +2202,8 @@ export class RemoteWorkspaceService {
       const name = typeof input.name === 'string' ? input.name.trim() : ''
       if (name === '') throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'plugin name' }))
       const row = rowsByName.get(name)
-      if (row === undefined || row.local === undefined) {
+      const explicitUninstall = input.action === 'uninstall'
+      if (row === undefined || (row.local === undefined && !explicitUninstall)) {
         throw new ServiceError('UNKNOWN_PLUGIN', t('error.unknownPlugin', { name }), { name })
       }
       let action: PlanSelection['action']
@@ -1787,9 +2217,19 @@ export class RemoteWorkspaceService {
           throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: `action=${String(input.action)}` }))
         }
         action = input.action
+      } else if (attached) {
+        if (row.status === 'not-installed') action = 'install'
+        else throw new ServiceError('ATTACH_UNSUPPORTED_OPERATION', t('attach.error.unsupportedOperation'))
       } else if (row.status === 'not-installed') action = 'install'
       else if (row.status === 'version-mismatch') action = 'update'
       else action = 'sync'
+      if (attached && action !== 'install' && action !== 'uninstall') {
+        throw new ServiceError('ATTACH_UNSUPPORTED_OPERATION', t('attach.error.unsupportedOperation'))
+      }
+      if (attached) {
+        plugins.push({ name, action, syncConfig: false, syncData: false })
+        continue
+      }
       const syncConfig = action === 'uninstall' ? false : (input.syncConfig ?? settings.defaultSyncConfig)
       const syncData = action === 'uninstall' ? false : (input.syncData ?? settings.defaultSyncData)
       plugins.push({ name, action, syncConfig, syncData })
@@ -1807,17 +2247,30 @@ export class RemoteWorkspaceService {
     return record
   }
 
+  /** Ownership of the machine a stored plan belongs to (used by agent tools to request explicit attach confirmation). */
+  getPlanOwnership(planId: string, t: Translator): MachineInfo['ownership'] {
+    const record = this.requirePlan(planId, t)
+    return this.resolveMachine(record.machineId, t).ownership
+  }
+
   /** Execute a stored plan after revalidating TTL and the remote state fingerprint. */
   async applyPlan(planId: string, extras: ApplyExtras, t: Translator): Promise<string> {
     const record = this.requirePlan(planId, t)
-    const session = this.requireSession(record.machineId, t)
+    const session = this.requireConnectedSession(record.machineId, t)
     const remote = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
     const fingerprint = computePlanFingerprint(remote, this.machineConfigFor(record.machineId))
     if (fingerprint !== record.fingerprint) throw new ServiceError('PLAN_STALE', t('error.planStale'), { planId })
+    const checked = this.sanitizePluginRequest(record.machineId, record.request, t)
+    if (checked.attached && extras.confirmExternal !== true) {
+      throw new ServiceError(
+        'ATTACH_CONFIRMATION_REQUIRED',
+        t('attach.error.confirmationRequired'),
+      )
+    }
     const approvedBuilds = normalizeApprovedBuilds(extras.approvedBuilds, t)
     return this.startApplyOperation(
       record.machineId,
-      record.request,
+      checked.request,
       {
         ...extras,
         ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
@@ -1829,7 +2282,14 @@ export class RemoteWorkspaceService {
 
   apply(machineId: string, request: ApplyRequest, extras: ApplyExtras, t: Translator): string {
     const machine = this.resolveMachine(machineId, t)
-    return this.startApplyOperation(machineId, request, extras, t, machine)
+    const checked = this.sanitizePluginRequest(machineId, request, t)
+    if (checked.attached && extras.confirmExternal !== true) {
+      throw new ServiceError(
+        'ATTACH_CONFIRMATION_REQUIRED',
+        t('attach.error.confirmationRequired'),
+      )
+    }
+    return this.startApplyOperation(machineId, checked.request, extras, t, machine)
   }
 
   private startApplyOperation(
@@ -1840,22 +2300,44 @@ export class RemoteWorkspaceService {
     resolvedMachine?: MachineInfo,
   ): string {
     const machine = resolvedMachine ?? this.resolveMachine(machineId, t)
+    const checked = this.sanitizePluginRequest(machineId, request, t)
+    request = checked.request
+    if (checked.attached && extras.confirmExternal !== true) {
+      throw new ServiceError(
+        'ATTACH_CONFIRMATION_REQUIRED',
+        t('attach.error.confirmationRequired'),
+      )
+    }
     this.assertNoRunningOp(machine, t)
     return this.ops.start(
       'apply',
       t('op.apply', { name: machine.name }),
       machineId,
       async (handle) => {
-        const session = this.requireSession(machineId, t)
+        const session = this.requireConnectedSession(machineId, t)
+        const attached = checked.attached || session.attachHost !== undefined
+        const managedSession = attached
+          ? undefined
+          : (session as MachineSession & {
+              api: RemoteApi
+              tunnel: Tunnel
+              run: RunInfo
+              paths: RemotePaths
+              runtime: RemoteRuntime
+              transport: RemoteTransport
+            })
         const errors: string[] = []
         const done: string[] = []
         let approvalRequired = false
         let failureCode: string | undefined
         let pendingBuilds: string[] = []
+        let restartRequired = false
         const baseResult = (): Record<string, unknown> => ({
           applied: done,
           request,
           ...(extras.planId === undefined ? {} : { planId: extras.planId }),
+          ...(attached ? { external: true } : {}),
+          ...(restartRequired ? { restartRequired: true } : {}),
         })
         const approval: { autoApproveBuilds?: boolean; approvedBuilds?: string[] } = {
           ...(extras.autoApproveBuilds === undefined ? {} : { autoApproveBuilds: extras.autoApproveBuilds }),
@@ -1877,7 +2359,11 @@ export class RemoteWorkspaceService {
           const details: string[] = []
           try {
             if (selection.action === 'uninstall') {
-              await this.uninstallRemotePlugin(session, selection.name, handle, t)
+              const outcome = await this.uninstallRemotePlugin(session, selection.name, handle, t)
+              if (outcome.restartRequired) {
+                restartRequired = true
+                details.push(t('attach.apply.restartRequiredShort'))
+              }
               details.push(t('apply.detail.uninstalled'))
             } else {
               if (selection.action === 'update') {
@@ -1885,24 +2371,33 @@ export class RemoteWorkspaceService {
                 // Skip the uninstall when a previous attempt already removed it (e.g. approval retry after build-script block).
                 const remoteBundles = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
                 if (remoteBundles.some((bundle) => bundle.name === selection.name)) {
-                  await this.uninstallRemotePlugin(session, selection.name, handle, t)
+                  const removed = await this.uninstallRemotePlugin(session, selection.name, handle, t)
+                  if (removed.restartRequired) restartRequired = true
                 }
-                await this.installRemotePlugin(session, selection.name, handle, approval, t)
+                const outcome = await this.installRemotePlugin(session, selection.name, handle, approval, t)
+                if (outcome.restartRequired) {
+                  restartRequired = true
+                  details.push(t('attach.apply.restartRequiredShort'))
+                }
                 details.push(t('apply.detail.updated'))
               } else if (selection.action === 'install') {
-                await this.installRemotePlugin(session, selection.name, handle, approval, t)
+                const outcome = await this.installRemotePlugin(session, selection.name, handle, approval, t)
+                if (outcome.restartRequired) {
+                  restartRequired = true
+                  details.push(t('attach.apply.restartRequiredShort'))
+                }
                 details.push(t('apply.detail.installed'))
               }
-              if (selection.syncConfig) {
+              if (!attached && managedSession !== undefined && selection.syncConfig) {
                 const patchPath = join(this.paths.profileDir, 'cordis.patch.yml')
                 const entries = readLocalPatchEntries(patchPath, selection.name)
                 const result = await syncConfigToRemote(
-                  session.transport!,
-                  session.paths,
+                  managedSession.transport,
+                  managedSession.paths,
                   selection.name,
                   entries,
                   request.conflictPolicy,
-                  posix.join(session.paths.backupsDir, handle.opId),
+                  posix.join(managedSession.paths.backupsDir, handle.opId),
                   (line) => handle.log(line),
                   t,
                 )
@@ -1910,17 +2405,17 @@ export class RemoteWorkspaceService {
                 else if (result.skippedConflict > 0) details.push(t('apply.detail.configKeptRemote'))
                 else details.push(t('apply.detail.noConfig'))
               }
-              if (selection.syncData) {
+              if (!attached && managedSession !== undefined && selection.syncData) {
                 const roots = packageDataRoots(this.paths, selection.name)
                 const files = collectDataPlan(this.paths, selection.name, t)
                 const result = await syncDataToRemote(
-                  session.transport!,
-                  session.paths,
+                  managedSession.transport,
+                  managedSession.paths,
                   selection.name,
                   roots,
                   files,
                   request.conflictPolicy,
-                  posix.join(session.paths.backupsDir, handle.opId),
+                  posix.join(managedSession.paths.backupsDir, handle.opId),
                   true,
                   (line) => handle.log(line),
                   t,
@@ -1963,6 +2458,7 @@ export class RemoteWorkspaceService {
             errors.push(t('apply.itemError', { name: selection.name, message }))
           }
         }
+        if (attached && restartRequired) handle.log(t('attach.apply.restartRequired'))
         if (errors.length > 0) {
           // Keep the request and the plugins already applied so an approval retry only handles the rest.
           handle.setResult({
@@ -2037,23 +2533,33 @@ export class RemoteWorkspaceService {
   }
 
   private async installRemotePlugin(
-    session: MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+    session: MachineSession & { api: RemoteApi; tunnel: Tunnel },
     name: string,
     handle: OperationHandle,
     approval: { autoApproveBuilds?: boolean; approvedBuilds?: string[] },
     t: Translator,
-  ): Promise<void> {
-    const cfg = session.installConfig ?? this.machineConfigFor(session.status.machineId)
+  ): Promise<{ restartRequired: boolean }> {
+    const attached =
+      session.attachHost !== undefined ||
+      session.run === undefined ||
+      session.paths === undefined ||
+      session.runtime === undefined ||
+      session.transport === undefined
+    const cfg = attached ? undefined : (session.installConfig ?? this.machineConfigFor(session.status.machineId))
     const local = await listLocalBundles(this.ctx, this.paths, t.locale)
     const bundle = local.find((item) => item.name === name)
     if (bundle === undefined) throw new Error(t('install.error.notInLocal', { name }))
     const resolved = this.installSpecFor(bundle, t)
     if (resolved.spec === undefined) throw new Error(resolved.reason ?? t('install.error.noSpec', { name }))
     const spec = resolved.spec
-    const registryNote = cfg.npmRegistry === '' ? '' : t('install.log.registryNote', { registry: cfg.npmRegistry })
-    handle.log(
-      t('install.log.installing', { spec, network: this.networkLabel(cfg.installNetwork, t), registry: registryNote }),
-    )
+    if (cfg === undefined) {
+      handle.log(t('attach.install.log', { spec }))
+    } else {
+      const registryNote = cfg.npmRegistry === '' ? '' : t('install.log.registryNote', { registry: cfg.npmRegistry })
+      handle.log(
+        t('install.log.installing', { spec, network: this.networkLabel(cfg.installNetwork, t), registry: registryNote }),
+      )
+    }
 
     const inspected = await session.api.inspect(spec, t)
     // Some npm mirrors strip the top-level `dsh` field from registry metadata, so inspect can refuse a real
@@ -2125,23 +2631,37 @@ export class RemoteWorkspaceService {
         }),
       )
     }
-    const hits = session.proxyTunnel?.hits ?? 0
-    if (cfg.installNetwork === 'tunnel') {
-      handle.log(t('install.log.proxyHits', { count: hits }))
+    if (cfg !== undefined) {
+      const hits = session.proxyTunnel?.hits ?? 0
+      if (cfg.installNetwork === 'tunnel') {
+        handle.log(t('install.log.proxyHits', { count: hits }))
+      }
     }
     const target = `${name}${typeof result?.version === 'string' ? `@${result.version}` : ''}`
     handle.log(t('install.log.installed', { target, application: String(result?.application ?? 'applied') }))
-    if (result?.application === 'restart-required') {
-      await this.restartSessionRuntime(session, handle, t)
+    const restartRequired = result?.application === 'restart-required'
+    if (restartRequired && !attached) {
+      await this.restartSessionRuntime(
+        session as MachineSession & { tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+        handle,
+        t,
+      )
     }
+    return { restartRequired: restartRequired && attached }
   }
 
   private async uninstallRemotePlugin(
-    session: MachineSession & { api: RemoteApi; tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+    session: MachineSession & { api: RemoteApi; tunnel: Tunnel },
     name: string,
     handle: OperationHandle,
     t: Translator,
-  ): Promise<void> {
+  ): Promise<{ restartRequired: boolean }> {
+    const attached =
+      session.attachHost !== undefined ||
+      session.run === undefined ||
+      session.paths === undefined ||
+      session.runtime === undefined ||
+      session.transport === undefined
     const result = await session.api.removeBundle(name, t)
     if (result?.application === 'failed') {
       const code = result.error?.code ?? 'unknown'
@@ -2151,9 +2671,15 @@ export class RemoteWorkspaceService {
       )
     }
     handle.log(t('uninstall.log.done', { name }))
-    if (result?.application === 'restart-required') {
-      await this.restartSessionRuntime(session, handle, t)
+    const restartRequired = result?.application === 'restart-required'
+    if (restartRequired && !attached) {
+      await this.restartSessionRuntime(
+        session as MachineSession & { tunnel: Tunnel; run: RunInfo; paths: RemotePaths; runtime: RemoteRuntime },
+        handle,
+        t,
+      )
     }
+    return { restartRequired: restartRequired && attached }
   }
 
   dispose(): void {
@@ -2162,6 +2688,7 @@ export class RemoteWorkspaceService {
       if (session.credentialForward !== undefined) void session.credentialForward.close()
       if (session.credentialProxy !== undefined) void session.credentialProxy.close()
       if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
+      if (session.attachCarrier !== undefined) void session.attachCarrier.close().catch(() => undefined)
       if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
     }
     this.sessions.clear()

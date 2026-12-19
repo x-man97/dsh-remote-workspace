@@ -1,11 +1,12 @@
 # 接入已有远程运行时（Attach）设计文档
 
-> 状态：草案 v0.4（2026-12-19）
+> 状态：草案 v0.5（2026-12-19）
 > 分支：`feat/attach-existing-runtime`
 > 目标宿主：DeepSeek Harness 0.3.x
 > 范围：在 `dsh-remote-workspace` 中新增「接入已有运行时（attach）」模式，覆盖远程（经 SSH）与本机的已有 DSH，包含运行在远程 Docker 或本机 Docker 容器中的 DSH。
 >
 > 修订记录：
+> - v0.5 实现核对：`docker-exec` 增加可选 `targetHost`（默认 `127.0.0.1`，容器内可达地址），兼容监听容器网卡而非回环的真实实例；粘贴启动 URL 时可带出非回环地址与端口；中继确保对端关闭前先排空已接收数据，修复大响应（约 700 KiB+）偶发截断。
 > - v0.4 按评审确认：外部实例的插件安装/卸载纳入首期，必须显式确认且不自动重启；远程与本机 Docker 均提供 `docker ps` 候选自动扫描；明确不做无 SSH 的远程直连 HTTPS 入口（安全原因）。
 > - v0.3 本机 Docker 容器发现：本机 `docker-exec` 模式通过本机 `docker ps` 自动列出运行中容器，用户从候选选择/刷新后填入容器名（无名称时用 ID）；保留手动输入回退，新增只读本地 API 与安全约束。
 > - v0.2 纳入本机接入：新增本机 `docker-exec`（本机 Docker CLI + 同一容器内中继）与本机端口直连 `local-tcp`；本机 Docker 不再是非目标，首期同时覆盖远程与本机 Docker。
@@ -168,6 +169,8 @@ type AttachCarrierConfig =
       via: 'ssh' | 'local'
       /** 容器名称或 ID；本机模式由 docker ps 候选选择后填名称（无名称用 ID），仍可手动输入 */
       container: string
+      /** 容器网络命名空间内可连接的 DSH 地址；默认 127.0.0.1；实例只监听容器网卡 IP 时填该 IP */
+      targetHost?: string
       /** 容器回环上的 DSH 端口（默认通常为 3080） */
       targetPort: number
       /** 容器内 Node 可执行文件；默认 "node" */
@@ -227,8 +230,8 @@ interface AttachHostRecord {
 - 基本信息：名称；仅 SSH 载体需要 SSH 主机、端口（22）、用户名、私钥路径（可选）、密码（可选，只写），与现有手动机器的 SSH 表单一致并复用同一套连接校验。本机载体不显示 SSH 字段。
 - 接入方式（四选一，按「运行位置 + 接入载体」区分）：
   - 「SSH 转发（端口已可达）」：目标地址默认 `127.0.0.1`、目标端口必填。提示可填宿主机回环端口、已发布端口或可从宿主访问的容器 IP；说明目标地址由 SSH 宿主机解析。
-  - 「远程 Docker 容器（SSH + docker exec）」：填写 SSH 连接后点击「扫描远程容器」，插件用当前 SSH 参数临时连接宿主机执行远端 `docker ps`，列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）；仍允许手动输入，扫描失败时可刷新重试并查看原因。打开已保存的此类主机配置且 SSH 密码已保存（或使用密钥）时可自动扫描一次；新建或修改 SSH 参数后由用户点击扫描，避免每次输入都发起 SSH 连接。其余填写容器内端口（默认 3080）、可选 Node 路径（高级，默认 `node`）；提示不要求发布端口、不改变容器监听地址，但要求 SSH 账号能执行 `docker exec` 且容器内有 Node。
-  - 「本机 Docker 容器（本机 docker exec）」：不需要 SSH。进入该模式、打开已保存的此类主机配置或点击刷新时，表单自动调用本机 `docker ps` 列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）；仍允许手动输入。扫描不可用时在字段下方显示原因，保留手动输入回退。其余填写容器内端口（默认 3080）、可选 Node 路径；提示适用于本机 Docker Desktop 的 Linux 容器或本机 Docker Engine，要求本机 DSH 进程可执行 `docker` CLI 且容器内有 Node。**自动扫描只获取容器身份与展示元数据，不获取 token 或自动决定 DSH 端口，也不自动连接。**
+  - 「远程 Docker 容器（SSH + docker exec）」：填写 SSH 连接后点击「扫描远程容器」，插件用当前 SSH 参数临时连接宿主机执行远端 `docker ps`，列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）；仍允许手动输入，扫描失败时可刷新重试并查看原因。打开已保存的此类主机配置且 SSH 密码已保存（或使用密钥）时可自动扫描一次；新建或修改 SSH 参数后由用户点击扫描，避免每次输入都发起 SSH 连接。其余填写容器内端口（默认 3080）、可选 Node 路径（默认 `node`）以及**可选容器内目标地址**（默认 `127.0.0.1`；若容器内 DSH 只监听容器网卡 IP，如启动 URL 显示的 `172.18.0.7`，填该地址）；粘贴启动 URL 时可自动带出非回环主机名与端口。提示不要求发布端口、不改变容器监听地址，但要求 SSH 账号能执行 `docker exec` 且容器内有 Node。
+  - 「本机 Docker 容器（本机 docker exec）」：不需要 SSH。进入该模式、打开已保存的此类主机配置或点击刷新时，表单自动调用本机 `docker ps` 列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）；仍允许手动输入。扫描不可用时在字段下方显示原因，保留手动输入回退。其余填写容器内端口（默认 3080）、可选 Node 路径与可选容器内目标地址（同上，默认 `127.0.0.1`）；提示适用于本机 Docker Desktop 的 Linux 容器或本机 Docker Engine，要求本机 DSH 进程可执行 `docker` CLI 且容器内有 Node。**自动扫描只获取容器身份与展示元数据，不获取 token 或自动决定 DSH 端口，也不自动连接。**
   - 「本机端口直连（127.0.0.1）」：只填本机端口。适用于已通过 `-p 127.0.0.1:<端口>:<端口>` 发布到本机回环的 Docker 容器，或本机宿主直接启动的 DSH。
 - 启动 token：一个密码型输入框 / 文本域，可粘贴完整的启动 URL（界面本地解析出 `token`，不展示也不写日志）；或单独粘贴 token。已保存时只显示「已保存」，留空表示保留，另设「清除」，与现有 SSH 密码的只写语义一致。若粘贴的 URL 带有端口且目标端口为空，可在表单中自动填入（用户仍可修改）。
 - 高级（可选）：`DSH_HOME`（位于载体对应命名空间内的绝对路径）。提示「仅用于只读列出工作区；不提供时仍可连接并打开远端窗口，只是主机卡不显示工作区快捷入口」。Docker 容器模式填容器内路径；本机端口直连只有目标本就是本机宿主 DSH 时该路径才可直接读取，已发布端口的容器请留空或改用 Docker 容器模式。
@@ -277,7 +280,7 @@ sequenceDiagram
 
 步骤与规则：
 
-1. **校验输入**：`name` 非空；`targetPort` 为 1–65535 的整数；`ssh-tcp` 或 `docker-exec via ssh` 要求 SSH 字段与端口合法；`docker-exec` 的容器名非空、符合 Docker 名称字符集；`dshHome` 若填写必须为绝对 POSIX 路径。token 与 SSH 密码只从本地 secret store 读取。
+1. **校验输入**：`name` 非空；`targetPort` 为 1–65535 的整数；`ssh-tcp` 或 `docker-exec via ssh` 要求 SSH 字段与端口合法；`docker-exec` 的容器名非空、符合 Docker 名称字符集，`targetHost` 可选（默认 `127.0.0.1`，不能含空白）；`dshHome` 若填写必须为绝对路径。token 与 SSH 密码只从本地 secret store 读取。
 2. **接入链路**：远程载体复用 `SshTransport.connect`，支持私钥文件/默认密钥文件与密码（沿用现状）、known-hosts 首次信任并固定、取消信号；连接失败 → `ATTACH_SSH_FAILED`（具体文案沿用现有 SSH 错误分类）。`local-tcp` 不需要建链；本机 `docker-exec` 不需要 SSH，直接使用本机 Docker CLI。
 3. **载体初始化**：`ssh-tcp` 与 `local-tcp` 无需额外进程；`docker-exec` 启动一个容器内中继（远程经 `SshTransport` 的独立 exec 通道执行 `docker exec -i`；本机通过 `child_process.spawn('docker', ['exec', '-i', ...])`），等待中继就绪帧。容器不存在、Docker/CLI 不可用或无权限、Node 不存在、`docker exec` 被中止 → `ATTACH_CARRIER_FAILED`，错误详情截断并脱敏。
 4. **本地网关**：优先使用 `ports.json` 中该主机的端口，否则分配临时回环端口。若端口被占用：**释放并重新分配，重试（有上限）后更新 `ports.json`；绝不停止外部运行时**。这与 managed 不同：managed 因为启动时带 `--trusted-host 127.0.0.1:<localPort>` 且需要重启才能改变，所以原逻辑在冲突时会停止自己刚启动的实例；attach 没有任何需要重启的远端参数，换本地端口即可。网关只绑定 `127.0.0.1`。
@@ -386,7 +389,7 @@ interface DockerContainerCandidate {
    └─ via='local'（本机）：本机 Node 直接 spawn docker CLI
         → docker exec -i <container> <nodePath> -e '<固定中继脚本>'
    → 容器内 Node 中继（仅 stdio，不监听 TCP 端口）
-   → 连接 127.0.0.1:<targetPort>（容器网络命名空间中的 DSH）
+   → 连接 <targetHost>:<targetPort>（容器网络命名空间中的 DSH；targetHost 默认 127.0.0.1）
 ```
 
 **启动层（两种 via 共用同一中继与 mux）**：
@@ -403,11 +406,11 @@ interface DockerContainerCandidate {
   [type: 1 字节][channelId: 4 字节][length: 4 字节][payload: length 字节]  // 大端
   ```
 
-  `type` 至少包含：helper→控制端的 `READY`/`OPENED`/`OPEN_ERROR`（错误码）/`DATA`/`CLOSE`/`WINDOW`；控制端→helper 的 `OPEN`（携带目标端口 u16；host 固定 `127.0.0.1`）/`DATA`/`CLOSE`（或半关闭）/`WINDOW`。所有整数/长度做边界校验，单帧 payload 设上限（如 256 KiB）。
+  `type` 至少包含：helper→控制端的 `READY`/`OPENED`/`OPEN_ERROR`（错误码）/`DATA`/`CLOSE`/`WINDOW`；控制端→helper 的 `OPEN`（携带目标端口 u16；host 在 helper 启动时经 `DRW_RELAY_HOST` 环境变量固定为配置的 `targetHost`，默认 `127.0.0.1`）/`DATA`/`CLOSE`（或半关闭）/`WINDOW`。所有整数/长度做边界校验，单帧 payload 设上限（如 256 KiB）。
 - **多路复用**：本地网关每接受一个本地 TCP 连接分配一个 `channelId`；helper 对每个 OPEN 在容器内 `net.connect({host:'127.0.0.1', port})`，建成后回 `OPENED`，随后双向转发。不同浏览器连接（HTTP keep-alive、WebSocket、并行资源请求）互不阻塞；单个 channel 失败只关闭对应本地 socket。
 - **背压**：使用每通道信用窗口（例如初始 256 KiB，消费后回 `WINDOW`）；本地 socket 暂停读取/不继续发 DATA，helper 同理。禁止无界缓存；大帧拆分为小 DATA 帧。这样 DSH Web UI 的上传/下载或大量并发资源通过中继时不会因无界内存或某个慢连接拖垮整条会话。
 - **生命周期**：`connect` 启动一次中继并等待 helper 的 `READY` 帧（错误写 stderr）；`disconnect`/`abort`/SSH 关闭/终止本机 `docker` 子进程时关闭 Docker exec channel 或结束本地子进程，helper 收到 EOF 后退出。helper 异常退出、通道关闭或本机子进程退出时，控制端关闭所有关联本地 socket 并标记会话不可用；下次连接重新创建。标准输出只走帧，诊断写 stderr，帧数据不写日志。
-- **约束**：helper 在容器内默认以 `docker exec` 的用户运行，只需要能执行 `node` 并连接容器回环 DSH 端口；它不开放任何监听端口，只向已获授权的本机控制端（远程模式由 SSH 权限约束，本机模式由本机用户/Docker 权限约束）提供已配置目标端口的转发。容器内不含 `node` 或 `nodePath` 不在 PATH 时给出 `ATTACH_CARRIER_FAILED` 并提示在高级项填写 Node 路径；DSH 能运行即通常意味着容器内有 Node，但路径/用户环境可能不同。
+- **约束**：helper 在容器内默认以 `docker exec` 的用户运行，只需要能执行 `node` 并连接 `targetHost:<targetPort>`；它不开放任何监听端口，只向已获授权的本机控制端（远程模式由 SSH 权限约束，本机模式由本机用户/Docker 权限约束）提供已配置目标地址/端口的转发。实现中发现真实容器内 DSH 常按 `--host <容器IP>` 监听，因此 `targetHost` 必须可配置（不能只写死回环）。容器内不含 `node` 或 `nodePath` 不在 PATH 时给出 `ATTACH_CARRIER_FAILED` 并提示在高级项填写 Node 路径；DSH 能运行即通常意味着容器内有 Node，但路径/用户环境可能不同。
 - **`dshHome` 只读**：`docker-exec`（两种 via 相同）若提供 `dshHome`，工作区列表通过一次 `docker exec <container> cat <dshHome>/storages/workspace.json` 只读读取（限制大小/超时，失败返回空列表并记录调试日志，不影响连接）。远程用 SSH 执行、经 shell-quote；本机用 argv 直接执行。不写容器文件、不做 `docker cp`。
 
 ### 7.5 明确不做的方向与后续候选项

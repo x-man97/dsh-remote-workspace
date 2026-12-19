@@ -35,13 +35,16 @@ export function PlanDialog(props: {
   onClose: () => void
   onApply: (machineId: string, body: ApplyRequest) => Promise<void>
   onToast: (message: string) => void
+  /** Target is an attached external runtime: no config/data sync and requires a second explicit confirmation. */
+  attached?: boolean
 }): ReactElement {
   const t = useI18n()
+  const attached = props.attached === true
   const [rows, setRows] = useState<RowState[]>(() =>
     props.items.map((item) => ({
       ...item,
-      syncConfig: item.action === 'uninstall' ? false : props.settings.defaultSyncConfig,
-      syncData: item.action === 'uninstall' ? false : props.settings.defaultSyncData,
+      syncConfig: attached || item.action === 'uninstall' ? false : props.settings.defaultSyncConfig,
+      syncData: attached || item.action === 'uninstall' ? false : props.settings.defaultSyncData,
     })),
   )
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>(props.settings.defaultConflictPolicy)
@@ -50,14 +53,16 @@ export function PlanDialog(props: {
   const [planError, setPlanError] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | undefined>()
+  const [confirming, setConfirming] = useState(false)
+  const [acknowledged, setAcknowledged] = useState(false)
 
   const requestPlugins = useMemo(
     () =>
       rows.map((row) => ({
         name: row.name,
         action: row.action,
-        syncConfig: row.action === 'uninstall' ? false : row.syncConfig,
-        syncData: row.action === 'uninstall' ? false : row.syncData,
+        syncConfig: attached || row.action === 'uninstall' ? false : row.syncConfig,
+        syncData: attached || row.action === 'uninstall' ? false : row.syncData,
       })),
     [rows],
   )
@@ -88,7 +93,7 @@ export function PlanDialog(props: {
   const blocked = plan !== undefined && plan.items.some((item) => !item.canInstall)
   const disabled = submitting || planLoading || plan === undefined || blocked
 
-  const submit = async (): Promise<void> => {
+  const doApply = async (): Promise<void> => {
     setSubmitting(true)
     setSubmitError(undefined)
     try {
@@ -96,6 +101,7 @@ export function PlanDialog(props: {
         conflictPolicy,
         plugins: requestPlugins,
         ...(plan === undefined ? {} : { planId: plan.planId }),
+        ...(attached ? { confirmExternal: true } : {}),
       })
       props.onToast(t('plan.startedToast'))
       props.onClose()
@@ -106,7 +112,17 @@ export function PlanDialog(props: {
     }
   }
 
+  const submit = (): void => {
+    if (attached) {
+      setAcknowledged(false)
+      setConfirming(true)
+      return
+    }
+    void doApply()
+  }
+
   return (
+    <>
     <div className="drw-modal-mask" onClick={(event) => { if (event.target === event.currentTarget && !submitting) props.onClose() }}>
       <div className="drw-modal" role="dialog" aria-modal="true">
         <div className="drw-modal-head">
@@ -123,6 +139,7 @@ export function PlanDialog(props: {
           </button>
         </div>
         <div className="drw-modal-body">
+          {attached && <div className="drw-warnbox">{t('plan.externalWarning')}</div>}
           {planLoading && plan === undefined && <div className="drw-hint">{t('plan.generating')}</div>}
           {planError !== undefined && <div className="drw-errorbox">{t('plan.failed', { message: planError })}</div>}
           {rows.map((row) => {
@@ -143,7 +160,7 @@ export function PlanDialog(props: {
                       {item?.remoteVersion !== undefined && <span className="drw-badge">{t('plan.remoteVersion', { version: item.remoteVersion })}</span>}
                     </div>
                   </div>
-                  {row.action !== 'uninstall' && (
+                  {!attached && row.action !== 'uninstall' && (
                     <div className="drw-card-actions">
                       <label className="drw-check">
                         <input type="checkbox" checked={row.syncConfig} onChange={() => toggle(row.name, 'syncConfig')} />
@@ -222,31 +239,77 @@ export function PlanDialog(props: {
             </div>
           )}
           <div className="drw-hint" style={{ marginTop: 6 }}>
-            {t('plan.footerHint')}
+            {attached ? t('plan.externalFooterHint') : t('plan.footerHint')}
           </div>
         </div>
         <div className="drw-modal-foot">
           {submitError !== undefined && <span className="drw-hint" style={{ color: 'var(--drw-danger)', marginRight: 'auto' }}>{submitError}</span>}
-          <label className="drw-hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 'auto' }}>
-            {t('plan.conflictPolicy')}
-            <select
-              className="drw-select"
-              style={{ width: 'auto', minHeight: 30, padding: '3px 8px' }}
-              value={conflictPolicy}
-              onChange={(event) => setConflictPolicy(event.target.value === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote')}
-            >
-              <option value="keepRemote">{t('policy.keepRemote')}</option>
-              <option value="overwriteRemote">{t('policy.overwriteRemote')}</option>
-            </select>
-          </label>
+          {!attached && (
+            <label className="drw-hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 'auto' }}>
+              {t('plan.conflictPolicy')}
+              <select
+                className="drw-select"
+                style={{ width: 'auto', minHeight: 30, padding: '3px 8px' }}
+                value={conflictPolicy}
+                onChange={(event) => setConflictPolicy(event.target.value === 'overwriteRemote' ? 'overwriteRemote' : 'keepRemote')}
+              >
+                <option value="keepRemote">{t('policy.keepRemote')}</option>
+                <option value="overwriteRemote">{t('policy.overwriteRemote')}</option>
+              </select>
+            </label>
+          )}
           <button className="drw-btn" onClick={props.onClose} disabled={submitting}>
             {t('common.cancel')}
           </button>
-          <button className="drw-btn drw-btn-primary" onClick={() => { void submit() }} disabled={disabled}>
+          <button className="drw-btn drw-btn-primary" onClick={submit} disabled={disabled}>
             {submitting ? t('plan.submitting') : t('plan.submit')}
           </button>
         </div>
       </div>
     </div>
+    {attached && confirming && (
+      <div className="drw-modal-mask" style={{ zIndex: 4100 }} onClick={(event) => { if (event.target === event.currentTarget && !submitting) setConfirming(false) }}>
+        <div className="drw-modal" role="alertdialog" aria-modal="true" style={{ width: 'min(520px, 100%)' }}>
+          <div className="drw-modal-head">
+            <div>
+              <div className="drw-modal-title">{t('plan.externalConfirmTitle')}</div>
+              <div className="drw-hint">{t('plan.target', { name: props.machineName })}</div>
+            </div>
+          </div>
+          <div className="drw-modal-body">
+            <div className="drw-warnbox">{t('plan.externalConfirmImpact')}</div>
+            <div className="drw-list" style={{ marginTop: 10 }}>
+              {requestPlugins.map((item) => {
+                const planned = plan?.items.find((entry) => entry.name === item.name)
+                return (
+                  <div key={item.name} className="drw-file-row">
+                    <span>
+                      <span className="drw-badge" data-tone={item.action === 'uninstall' ? 'danger' : 'accent'}>{t(ACTION_KEY[item.action])}</span>{' '}
+                      <span className="drw-mono">{item.name}</span>
+                      {planned?.localVersion !== undefined && item.action !== 'uninstall' ? ` @ ${planned.localVersion}` : ''}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="drw-hint" style={{ marginTop: 10 }}>{t('plan.externalConfirmNetworkHint')}</div>
+            <label className="drw-check" style={{ marginTop: 10 }}>
+              <input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} disabled={submitting} />
+              {t('plan.externalConfirmCheck')}
+            </label>
+            {submitError !== undefined && <div className="drw-errorbox" style={{ marginTop: 8 }}>{submitError}</div>}
+          </div>
+          <div className="drw-modal-foot">
+            <button className="drw-btn" autoFocus onClick={() => setConfirming(false)} disabled={submitting}>
+              {t('common.cancel')}
+            </button>
+            <button className="drw-btn drw-btn-primary" onClick={() => { void doApply() }} disabled={!acknowledged || submitting}>
+              {submitting ? t('plan.submitting') : t('plan.externalConfirmButton')}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   )
 }

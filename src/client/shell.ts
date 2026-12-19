@@ -234,6 +234,7 @@ export async function applyPlugins(machineId: string, body: ApplyRequest): Promi
 interface ApprovalRetrySource {
   applied: Set<string>
   request?: ApplyRequest
+  external?: boolean
 }
 
 /** Extract which plugins already succeeded and the original request from a failed apply snapshot. */
@@ -242,11 +243,12 @@ function approvalRetrySource(snapshot: OperationSnapshot): ApprovalRetrySource {
   let request: ApplyRequest | undefined
   const raw = snapshot.result
   if (raw !== undefined && raw !== null && typeof raw === 'object') {
-    const appliedRaw = (raw as { applied?: unknown }).applied
+    const rawRecord = raw as { applied?: unknown; external?: unknown; request?: unknown }
+    const appliedRaw = rawRecord.applied
     if (Array.isArray(appliedRaw)) {
       for (const item of appliedRaw) if (typeof item === 'string' && item !== '') applied.add(item)
     }
-    const requestRaw = (raw as { request?: unknown }).request
+    const requestRaw = rawRecord.request
     if (requestRaw !== null && typeof requestRaw === 'object') {
       const candidate = requestRaw as { plugins?: unknown; conflictPolicy?: unknown }
       if (Array.isArray(candidate.plugins)) {
@@ -257,7 +259,7 @@ function approvalRetrySource(snapshot: OperationSnapshot): ApprovalRetrySource {
       }
     }
   }
-  return { applied, ...(request === undefined ? {} : { request }) }
+  return { applied, ...(request === undefined ? {} : { request }), ...(raw !== undefined && raw !== null && typeof raw === 'object' && (raw as { external?: unknown }).external === true ? { external: true } : {}) }
 }
 
 let retryApprovePending = false
@@ -279,12 +281,19 @@ export async function retryApproveBuilds(opId: string): Promise<string | undefin
   const source = approvalRetrySource(snapshot)
   const base = source.request ?? (state.lastApply?.machineId === machineId ? state.lastApply.body : undefined)
   if (base === undefined) return undefined
+  if (source.external === true && typeof window !== 'undefined' && !window.confirm(t('logs.externalRetryConfirm'))) {
+    return undefined
+  }
   const plugins = base.plugins.filter((selection) => !source.applied.has(selection.name))
   if (plugins.length === 0) {
     shellToast(t('logs.retryNothing'))
     return undefined
   }
-  const body: ApplyRequest = { plugins, conflictPolicy: base.conflictPolicy }
+  const body: ApplyRequest = {
+    plugins,
+    conflictPolicy: base.conflictPolicy,
+    ...(source.external === true ? { confirmExternal: true } : {}),
+  }
   retryApprovePending = true
   patchWith((s) => ({ approvalRetried: { ...s.approvalRetried, [opId]: true } }))
   try {
@@ -394,12 +403,12 @@ let uiEventsStopped = true
 let uiEventsCursor = 0
 let uiEventsAbort: AbortController | undefined
 
-async function showOverlayRemoteUrl(machine: { id: string; name: string }, url: string): Promise<void> {
+async function showOverlayRemoteUrl(machine: { id: string; name: string; attached?: boolean }, url: string): Promise<void> {
   const bridge = desktopBridge()
   const existing = state.tabs.find((item) => item.machineId === machine.id)
   if (existing !== undefined) {
     patchWith((s) => ({
-      tabs: s.tabs.map((item) => (item.id === existing.id ? { ...item, url, title: machine.name } : item)),
+      tabs: s.tabs.map((item) => (item.id === existing.id ? { ...item, url, title: machine.name, ...(machine.attached === true ? { attached: true } : {}) } : item)),
       activeTabId: existing.id,
       overlayVisible: true,
       refreshTick: s.refreshTick + 1,
@@ -414,6 +423,7 @@ async function showOverlayRemoteUrl(machine: { id: string; name: string }, url: 
     machineName: machine.name,
     title: machine.name,
     url,
+    ...(machine.attached === true ? { attached: true } : {}),
     ...(typeof leaseResult.lease === 'string' ? { lease: leaseResult.lease } : {}),
     ...(typeof leaseResult.partition === 'string' ? { partition: leaseResult.partition } : {}),
   }
@@ -433,7 +443,7 @@ async function handleOpenRemotePayload(payload: UiOpenRemotePayload): Promise<vo
     typeof bridge.acquire === 'function'
   try {
     if (useOverlay) {
-      await showOverlayRemoteUrl({ id: payload.machineId, name: payload.name }, payload.url)
+      await showOverlayRemoteUrl({ id: payload.machineId, name: payload.name, ...(payload.attached === true ? { attached: true } : {}) }, payload.url)
       return
     }
     patchWith((s) => ({
@@ -559,14 +569,18 @@ export async function openRemote(
     const existing = state.tabs.find((item) => item.machineId === machine.id)
     if (existing !== undefined) {
       patchWith((s) => ({
-        tabs: s.tabs.map((item) => (item.id === existing.id ? { ...item, url: result.url, title: machine.name } : item)),
+        tabs: s.tabs.map((item) =>
+          item.id === existing.id
+            ? { ...item, url: result.url, title: machine.name, ...(machine.source === 'attach' ? { attached: true } : {}) }
+            : item,
+        ),
         activeTabId: existing.id,
         overlayVisible: true,
         refreshTick: s.refreshTick + 1,
       }))
       return
     }
-    await showOverlayRemoteUrl({ id: machine.id, name: machine.name }, result.url)
+    await showOverlayRemoteUrl({ id: machine.id, name: machine.name, ...(machine.source === 'attach' ? { attached: true } : {}) }, result.url)
   } catch (error) {
     placeholder?.close()
     shellToast(t('shell.openFailed', { message: messageOf(error) }))

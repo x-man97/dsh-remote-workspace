@@ -39,6 +39,9 @@ function httpRequest(
         method: options.method,
         path: options.path,
         headers: options.headers,
+        // Never reuse a pooled keep-alive socket: after a tunnel/local-port is closed and reopened,
+        // a stale socket would fail the next probe with ECONNRESET.
+        agent: false,
       },
       (res) => {
         const chunks: Buffer[] = []
