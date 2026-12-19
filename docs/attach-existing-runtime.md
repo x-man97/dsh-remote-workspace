@@ -251,12 +251,12 @@ sequenceDiagram
   autonumber
   participant U as 本地用户/窗口
   participant LH as 本地宿主（Attach 流程）
-  participant LINK as 接入链路（SSH / 本机 docker CLI / 本机 TCP）
+  participant CH as 接入链路（SSH / 本机 docker CLI / 本机 TCP）
   participant C as 载体（ssh-tcp / local-tcp / docker-exec）
   participant GW as 本地网关 127.0.0.1:localPort
   participant RT as 外部 DSH（宿主或容器内）
   U->>LH: 点击「连接」
-  LH->>LINK: 建立接入链路（远程：SshTransport.connect；本机：无需 SSH）
+  LH->>CH: 建立接入链路（远程用 SshTransport.connect，本机无需 SSH）
   LH->>C: 按配置创建载体并完成握手（docker-exec 启动容器内临时中继）
   LH->>LH: 取本地空闲回环端口（首选 ports.json 中的端口）
   LH->>GW: 监听 127.0.0.1:localPort，opener = carrier.openChannel
