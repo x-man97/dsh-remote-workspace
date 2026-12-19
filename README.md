@@ -9,7 +9,7 @@
 Remote Workspaces for DeepSeek Harness (v0.3): the remote machine runs the full DSH runtime, the local side manages hosts and renders the remote UI. The local page reads locally installed plugins and can install them to the remote via npm with one click, optionally syncing plugin configuration and data. Model credentials (DeepSeek API key or local DeepSeek account sign-in, plus third-party providers) can be proxied from this machine without leaving it. The local agent can drive the same control plane through 13 `remote_*` tools, and users can use the `/remote-workspace` slash command from the composer.
 
 Design doc (Chinese): [docs/design.md](docs/design.md).
-Attach existing runtime design (Chinese, draft): [docs/attach-existing-runtime.md](docs/attach-existing-runtime.md).
+Attach existing runtime design (Chinese, draft; remote and local Docker): [docs/attach-existing-runtime.md](docs/attach-existing-runtime.md).
 Remote file upload/download bridge, DSH Desktop companion capability spec and Windows manual acceptance guide (Chinese): [docs/remote-file-transfer.md](docs/remote-file-transfer.md).
 
 ## English
@@ -193,7 +193,7 @@ MIT
 DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整的 DSH 运行时，本地只做主机管理与远端 UI 渲染。本地页面读取本地已安装插件，可一键通过 npm 安装到远端并可选同步插件配置与数据；模型凭据（DeepSeek API Key 或本地 DeepSeek 账号登录，以及第三方模型提供商）可经本机代理提供，真实凭据不出本机。本地 agent 可通过 13 个 `remote_*` 工具驱动同一套控制面，用户也可在输入框使用 `/remote-workspace` 命令。
 
 设计文档见 [docs/design.md](docs/design.md)。
-接入已有远程运行时（含远程 Docker）设计草案见 [docs/attach-existing-runtime.md](docs/attach-existing-runtime.md)。
+接入已有运行时（含远程 Docker 与本机 Docker）设计草案见 [docs/attach-existing-runtime.md](docs/attach-existing-runtime.md)。
 远端文件上传/下载桥接、DSH Desktop 配套能力说明与 Windows 手动验收见 [docs/remote-file-transfer.md](docs/remote-file-transfer.md)。
 
 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
