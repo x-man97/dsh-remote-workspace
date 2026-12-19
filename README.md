@@ -7,6 +7,8 @@ Remote Workspaces for DeepSeek Harness (v0.2): the remote machine runs the full 
 Design doc (Chinese): [docs/design.md](docs/design.md).
 Remote file upload/download bridge, DSH Desktop companion capability spec and Windows manual acceptance guide (Chinese): [docs/remote-file-transfer.md](docs/remote-file-transfer.md).
 
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
 ## English
 
 ### Requirements
@@ -106,8 +108,9 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 After installing this plugin in your local DSH (Desktop or Web profile), a "Remote Workspace" entry appears in the sidebar, and a "Remote Workspace" settings page appears in DSH Settings.
 
 ```bash
-# Install from npm into a local profile (desktop profile shown)
+# Install from npm into a local profile (desktop or web profile)
 dsh plugin --profile desktop add @x-man007/dsh-remote-workspace
+dsh plugin --profile web add @x-man007/dsh-remote-workspace
 ```
 
 For development, build the project and link the local directory into a profile instead (the profile loads `lib/` directly):
@@ -264,8 +267,9 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 在本地 DSH（Desktop 或 Web profile）中安装本插件后，侧栏会出现「远程工作区」入口，DSH 设置中出现「远程工作区」设置页。
 
 ```bash
-# 从 npm 安装到本地 profile（示例为 desktop profile）
+# 从 npm 安装到本地 profile（desktop 或 web profile）
 dsh plugin --profile desktop add @x-man007/dsh-remote-workspace
+dsh plugin --profile web add @x-man007/dsh-remote-workspace
 ```
 
 开发期请先构建，再把本地目录链接进 profile（profile 直接加载 `lib/`）：
