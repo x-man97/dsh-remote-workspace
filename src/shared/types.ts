@@ -128,6 +128,28 @@ export interface RemoteDockerScanInput {
   attachHostId?: string
 }
 
+export type DockerRuntimeMissingField = 'token' | 'dshHome'
+
+/** One-shot detection result for the write-only attach form; never persisted by the detection call. */
+export interface DockerRuntimeDetectionResult {
+  found: boolean
+  /** Present only in the same-origin response to the explicit detect action, for direct form autofill. */
+  token?: string
+  dshHome?: string
+  targetHost?: string
+  targetPort?: number
+  missing: DockerRuntimeMissingField[]
+  message?: string
+}
+
+export interface DockerRuntimeDetectionInput {
+  via: 'local' | 'ssh'
+  container: string
+  ssh?: Partial<AttachSshConfig>
+  password?: string
+  attachHostId?: string
+}
+
 export interface MachineInfo {
   id: string
   name: string

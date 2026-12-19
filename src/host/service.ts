@@ -14,6 +14,8 @@ import type {
   InstallNetwork,
   LocalBundleInfo,
   DockerDiscoveryResult,
+  DockerRuntimeDetectionInput,
+  DockerRuntimeDetectionResult,
   MachineAddInput,
   MachineConnectionPatch,
   MachineInfo,
@@ -95,11 +97,13 @@ import { WslTransport } from './wsl/transport.js'
 import {
   carrierKindLabel,
   carrierNeedsSsh,
+  isValidDockerContainerName,
   normalizeSshConfig,
   parseAttachHostInput,
 } from './attach/config.js'
 import { createAttachCarrier, readAttachDshFile, type AttachCarrier } from './attach/carrier.js'
 import { discoverLocalDockerContainers, discoverRemoteDockerContainers } from './attach/docker-discovery.js'
+import { detectLocalDockerRuntime, detectRemoteDockerRuntime } from './attach/runtime-detect.js'
 
 interface MachineSession {
   status: MachineStatus
@@ -699,7 +703,10 @@ export class RemoteWorkspaceService {
   }
 
   /** Read-only discovery of docker containers over SSH; never persists the supplied password. */
-  async scanRemoteDockerContainers(input: RemoteDockerScanInput, t: Translator): Promise<DockerDiscoveryResult> {
+  private resolveRemoteDockerAccess(
+    input: { ssh?: Partial<AttachSshConfig>; password?: string; attachHostId?: string },
+    t: Translator,
+  ): { ssh: AttachSshConfig; password?: string } {
     const attachHostId =
       typeof input.attachHostId === 'string' && input.attachHostId.trim() !== '' ? input.attachHostId.trim() : undefined
     const saved =
@@ -715,15 +722,49 @@ export class RemoteWorkspaceService {
     if (password === undefined && saved?.ssh !== undefined && this.sameSsh(saved.ssh, ssh)) {
       password = this.store.machineSecrets.load()[saved.id]?.password
     }
-    return discoverRemoteDockerContainers({
-      ssh,
-      ...(password === undefined || password === '' ? {} : { password }),
+    return { ssh, ...(password === undefined || password === '' ? {} : { password }) }
+  }
+
+  private remoteDockerHooks(ssh: AttachSshConfig): {
+    knownHosts: Record<string, string>
+    onNewHostKey: (fingerprint: string) => void
+  } {
+    return {
       knownHosts: this.store.knownHosts.load(),
       onNewHostKey: (fingerprint) => {
         const known = this.store.knownHosts.load()
-        known[`${ssh!.host}:${ssh!.port}`] = fingerprint
+        known[`${ssh.host}:${ssh.port}`] = fingerprint
         this.store.knownHosts.save(known)
       },
+    }
+  }
+
+  async scanRemoteDockerContainers(input: RemoteDockerScanInput, t: Translator): Promise<DockerDiscoveryResult> {
+    const access = this.resolveRemoteDockerAccess(input, t)
+    const ssh = access.ssh
+    return discoverRemoteDockerContainers({
+      ssh,
+      ...(access.password === undefined ? {} : { password: access.password }),
+      ...this.remoteDockerHooks(ssh),
+      t,
+    })
+  }
+
+  /**
+   * Detect DSH_HOME/token for an explicit Docker container by reading its config and current-run logs.
+   * Result is only returned to the local form; nothing is persisted by this call.
+   */
+  async detectDockerRuntime(input: DockerRuntimeDetectionInput, t: Translator): Promise<DockerRuntimeDetectionResult> {
+    const container = typeof input.container === 'string' ? input.container.trim() : ''
+    if ((input.via !== 'local' && input.via !== 'ssh') || !isValidDockerContainerName(container)) {
+      throw new ServiceError('INVALID_ATTACH_CONFIG', t('attach.error.invalidConfig'))
+    }
+    if (input.via === 'local') return detectLocalDockerRuntime(container)
+    const access = this.resolveRemoteDockerAccess(input, t)
+    return detectRemoteDockerRuntime(container, {
+      ssh: access.ssh,
+      ...(access.password === undefined ? {} : { password: access.password }),
+      ...this.remoteDockerHooks(access.ssh),
       t,
     })
   }

@@ -11,6 +11,10 @@ import { randomId } from '../util.js'
 const DOCKER_CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const DSH_HOME_RE = /^(?:\/|[A-Za-z]:[\\/])[^\0\r\n]*$/
 
+export function isValidDockerContainerName(value: string): boolean {
+  return DOCKER_CONTAINER_RE.test(value.trim())
+}
+
 export function carrierNeedsSsh(carrier: AttachCarrierConfig): boolean {
   return carrier.kind === 'ssh-tcp' || (carrier.kind === 'docker-exec' && carrier.via === 'ssh')
 }

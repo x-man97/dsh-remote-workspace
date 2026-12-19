@@ -1,4 +1,11 @@
-import type { ApplyRequest, AttachHostInput, PlanRequest, RemoteDockerScanInput, Settings } from '../shared/types.js'
+import type {
+  ApplyRequest,
+  AttachHostInput,
+  DockerRuntimeDetectionInput,
+  PlanRequest,
+  RemoteDockerScanInput,
+  Settings,
+} from '../shared/types.js'
 import { ROUTE_PREFIX } from '../shared/types.js'
 import { ServiceError } from './errors.js'
 import type { LocalDownloadService } from './local-download.js'
@@ -176,6 +183,21 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
           ...(typeof body.attachHostId === 'string' ? { attachHostId: body.attachHostId } : {}),
         }
         return service.scanRemoteDockerContainers(input, t)
+      }),
+    },
+    {
+      path: `${ROUTE_PREFIX}/docker-runtime/detect`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        const input: DockerRuntimeDetectionInput = {
+          via: body.via === 'ssh' ? 'ssh' : 'local',
+          container: typeof body.container === 'string' ? body.container : '',
+          ...(body.ssh !== undefined ? { ssh: body.ssh as DockerRuntimeDetectionInput['ssh'] } : {}),
+          ...(typeof body.password === 'string' ? { password: body.password } : {}),
+          ...(typeof body.attachHostId === 'string' ? { attachHostId: body.attachHostId } : {}),
+        }
+        return service.detectDockerRuntime(input, t)
       }),
     },
     {

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { parseAttachHostInput, normalizeAttachRecord, normalizeSshConfig } from '../lib/host/attach/config.js'
 import { DOCKER_RELAY_SCRIPT, DockerExecMux } from '../lib/host/attach/docker-exec.js'
 import { discoverLocalDockerContainers, parseDockerPsOutput } from '../lib/host/attach/docker-discovery.js'
+import { parseDockerInspect, parseDockerLaunchLogs, sanitizeDetectDiagnostic } from '../lib/host/attach/runtime-detect.js'
 import { createTranslator } from '../lib/host/i18n.js'
 import { RemoteWorkspaceService } from '../lib/host/service.js'
 
@@ -458,6 +459,34 @@ test('docker ps parsing is whitelist-only, tolerant and bounded', async () => {
   const local = await discoverLocalDockerContainers()
   assert.equal(typeof local.available, 'boolean')
   assert.ok(Array.isArray(local.containers))
+})
+
+test('docker runtime detection parses DSH_HOME and launch token from inspect/current-run logs safely', () => {
+  const logs = [
+    '\u001b[32m[dsh] DSH_HOME=/home/dsh/.dsh\u001b[0m',
+    'starting web...',
+    'dsh web: http://172.18.0.7:3080/?token=old-token',
+    'dsh web: http://172.18.0.7:3080/?token=new-token%2Bvalue',
+  ].join('\n')
+  const parsed = parseDockerLaunchLogs(logs)
+  assert.equal(parsed.dshHome, '/home/dsh/.dsh')
+  assert.equal(parsed.token, 'new-token+value')
+  assert.equal(parsed.targetHost, '172.18.0.7')
+  assert.equal(parsed.targetPort, 3080)
+
+  const publicUrl = parseDockerLaunchLogs('dsh web: https://dsh.example.com/ui/?token=public-token\n')
+  assert.equal(publicUrl.token, 'public-token')
+  assert.equal(publicUrl.targetPort, 443)
+  assert.equal(publicUrl.targetHost, undefined)
+  assert.equal(publicUrl.dshHome, undefined)
+
+  const inspect = parseDockerInspect(
+    JSON.stringify([{ Config: { Env: ['DSH_HOME=/env/home', 'NODE_ENV=production'] }, State: { Running: true, StartedAt: '2026-12-19T00:00:00.000000000Z' } }]),
+  )
+  assert.deepEqual(inspect, { env: ['DSH_HOME=/env/home', 'NODE_ENV=production'], startedAt: '2026-12-19T00:00:00.000000000Z', running: true })
+  assert.equal(parseDockerInspect('not json'), undefined)
+  assert.equal(sanitizeDetectDiagnostic('leaked token=abc123&x=1 and token=xyz').includes('abc123'), false)
+  assert.equal(sanitizeDetectDiagnostic('leaked token=abc123&x=1 and token=xyz').includes('xyz'), false)
 })
 
 function childDuplex(child) {

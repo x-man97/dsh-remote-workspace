@@ -5,6 +5,7 @@ import type {
   DockerContainerCandidate,
   DockerDiscoveryReason,
   DockerDiscoveryResult,
+  DockerRuntimeDetectionResult,
   MachineInfo,
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
@@ -27,6 +28,13 @@ const REASON_KEY: Record<DockerDiscoveryReason, I18nKey> = {
   DOCKER_SCAN_FAILED: 'attach.reason.scanFailed',
   SSH_UNREACHABLE: 'attach.reason.sshUnreachable',
   SSH_AUTH_FAILED: 'attach.reason.sshAuthFailed',
+}
+
+const MODE_HINT_KEY: Record<AttachMode, I18nKey> = {
+  'ssh-tcp': 'attach.modeHint.sshTcp',
+  'local-tcp': 'attach.modeHint.localTcp',
+  'docker-exec-ssh': 'attach.modeHint.dockerExecSsh',
+  'docker-exec-local': 'attach.modeHint.dockerExecLocal',
 }
 
 function modeOf(machine: MachineInfo | undefined): AttachMode {
@@ -126,8 +134,11 @@ export function AttachHostForm(props: {
   const [scanning, setScanning] = useState(false)
   const [scanResult, setScanResult] = useState<DockerDiscoveryResult | undefined>()
   const [scanRequestError, setScanRequestError] = useState<string | undefined>()
+  const [detecting, setDetecting] = useState(false)
+  const [detectMessage, setDetectMessage] = useState<string | undefined>()
   const remoteAutoScanned = useRef(false)
   const scanSeq = useRef(0)
+  const detectSeq = useRef(0)
   const listId = `drw-attach-containers-${initial?.id ?? 'new'}`
 
   const scan = async (): Promise<void> => {
@@ -192,6 +203,86 @@ export function AttachHostForm(props: {
 
   const candidates = scanResult?.available === true ? scanResult.containers : []
   const selectedCandidate = candidates.find((item) => item.name === container.trim() || item.id === container.trim())
+
+  const detectRuntime = async (containerValue?: string): Promise<void> => {
+    const targetContainer = (containerValue ?? container).trim()
+    if (!isDockerExec(attachMode)) return
+    if (targetContainer === '') {
+      setDetectMessage(t('attach.detect.needContainer'))
+      return
+    }
+    if (attachMode === 'docker-exec-ssh' && (sshHost.trim() === '' || sshUser.trim() === '')) {
+      setDetectMessage(t('attach.detect.needSsh'))
+      return
+    }
+    const seq = detectSeq.current + 1
+    detectSeq.current = seq
+    setDetecting(true)
+    setDetectMessage(undefined)
+    try {
+      const payload: Record<string, unknown> = {
+        via: attachMode === 'docker-exec-local' ? 'local' : 'ssh',
+        container: targetContainer,
+      }
+      if (attachMode === 'docker-exec-ssh') {
+        const savedSshMatches =
+          initial !== undefined &&
+          initial.ownership === 'attached' &&
+          initial.attach?.carrier.kind === 'docker-exec' &&
+          initial.attach.carrier.via === 'ssh' &&
+          sshHost.trim() === initial.host &&
+          String(initial.port) === sshPort.trim() &&
+          sshUser.trim() === initial.user &&
+          identityFile.trim() === (initial.identityFile ?? '')
+        payload.ssh = {
+          host: sshHost.trim(),
+          port: Number(sshPort) || 22,
+          user: sshUser.trim(),
+          ...(identityFile.trim() === '' ? {} : { identityFile: identityFile.trim() }),
+        }
+        if (sshPassword !== '' && !clearPassword) payload.password = sshPassword
+        if (savedSshMatches && (sshPassword === '' || clearPassword) && initial !== undefined) {
+          payload.attachHostId = initial.id
+        }
+      }
+      const result = await apiPost<DockerRuntimeDetectionResult>('/docker-runtime/detect', payload)
+      if (detectSeq.current !== seq) return
+      if (result.token !== undefined) {
+        setTokenInput(result.token)
+        setClearToken(false)
+      }
+      if (result.dshHome !== undefined) setDshHome(result.dshHome)
+      if (result.targetPort !== undefined) setTargetPort(String(result.targetPort))
+      if (result.targetHost !== undefined) setTargetHost(result.targetHost)
+      const foundFields: string[] = []
+      if (result.token !== undefined) foundFields.push(t('attach.detect.token'))
+      if (result.dshHome !== undefined) foundFields.push('DSH_HOME')
+      const missingFields = result.missing.map((field) =>
+        field === 'token' ? t('attach.detect.token') : 'DSH_HOME',
+      )
+      if (foundFields.length > 0 && missingFields.length === 0) {
+        setDetectMessage(t('attach.detect.success', { fields: foundFields.join(', ') }))
+      } else if (foundFields.length > 0) {
+        setDetectMessage(
+          t('attach.detect.partial', { fields: foundFields.join(', '), missing: missingFields.join(', ') }),
+        )
+      } else {
+        setDetectMessage(
+          t('attach.detect.none', {
+            missing: missingFields.join(', '),
+            reason: result.message ?? '',
+          }),
+        )
+      }
+    } catch (reason) {
+      if (detectSeq.current !== seq) return
+      setDetectMessage(
+        t('attach.detect.failed', { message: reason instanceof Error ? reason.message : String(reason) }),
+      )
+    } finally {
+      if (detectSeq.current === seq) setDetecting(false)
+    }
+  }
 
   const submit = async (): Promise<void> => {
     setError(undefined)
@@ -339,6 +430,7 @@ export function AttachHostForm(props: {
               setAttachMode(next)
               setScanResult(undefined)
               setScanRequestError(undefined)
+              setDetectMessage(undefined)
             }}
           >
             {(Object.keys(MODE_KEY) as AttachMode[]).map((mode) => (
@@ -348,7 +440,7 @@ export function AttachHostForm(props: {
         </div>
       </div>
       <div className="drw-hint" style={{ marginBottom: 8 }}>
-        {t(`attach.modeHint.${attachMode}` as I18nKey)}
+        {t(MODE_HINT_KEY[attachMode])}
       </div>
       {needsSsh(attachMode) && sshFields}
       <div className="drw-grid">
@@ -380,7 +472,14 @@ export function AttachHostForm(props: {
               className="drw-input drw-mono"
               list={listId}
               value={container}
-              onChange={(e) => setContainer(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setContainer(next)
+                setDetectMessage(undefined)
+                if (isDockerExec(attachMode) && next !== container && candidates.some((item) => item.name === next || item.id === next)) {
+                  void detectRuntime(next)
+                }
+              }}
               placeholder={attachMode === 'docker-exec-local' ? t('attach.form.containerPlaceholder') : t('attach.form.containerRemotePlaceholder')}
             />
             <button className="drw-btn" type="button" onClick={() => { void scan() }} disabled={scanning || (attachMode === 'docker-exec-ssh' && (sshHost.trim() === '' || sshUser.trim() === ''))}>
@@ -418,6 +517,22 @@ export function AttachHostForm(props: {
             )
           )}
           <span className="drw-hint">{t('attach.form.containerHint')}</span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+            <button
+              className="drw-btn"
+              type="button"
+              onClick={() => { void detectRuntime() }}
+              disabled={
+                detecting ||
+                container.trim() === '' ||
+                (attachMode === 'docker-exec-ssh' && (sshHost.trim() === '' || sshUser.trim() === ''))
+              }
+            >
+              {detecting ? t('attach.detect.busy') : t('attach.detect.button')}
+            </button>
+            {detectMessage !== undefined && <span className="drw-hint">{detectMessage}</span>}
+          </div>
+          <span className="drw-hint">{t('attach.detect.hint')}</span>
         </div>
       )}
       <div className="drw-field">

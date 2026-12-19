@@ -1,11 +1,12 @@
 # 接入已有远程运行时（Attach）设计文档
 
-> 状态：草案 v0.5（2026-12-19）
+> 状态：草案 v0.6（2026-12-19）
 > 分支：`feat/attach-existing-runtime`
 > 目标宿主：DeepSeek Harness 0.3.x
 > 范围：在 `dsh-remote-workspace` 中新增「接入已有运行时（attach）」模式，覆盖远程（经 SSH）与本机的已有 DSH，包含运行在远程 Docker 或本机 Docker 容器中的 DSH。
 >
 > 修订记录：
+> - v0.6 Docker 运行时元数据识别：Docker 载体（远程/本机）可从 `docker inspect` 与本次运行的 `docker logs` 自动识别 `DSH_HOME`、启动 URL 中的 token 与目标 IP/端口；选择扫描到的容器时自动尝试，也可点击「自动识别 token 与 DSH_HOME」；普通 `ssh-tcp` / `local-tcp` 不读取进程日志。识别结果仅用于本地表单，不自动保存/连接，token 仍只写保存。
 > - v0.5 实现核对：`docker-exec` 增加可选 `targetHost`（默认 `127.0.0.1`，容器内可达地址），兼容监听容器网卡而非回环的真实实例；粘贴启动 URL 时可带出非回环地址与端口；中继确保对端关闭前先排空已接收数据，修复大响应（约 700 KiB+）偶发截断。
 > - v0.4 按评审确认：外部实例的插件安装/卸载纳入首期，必须显式确认且不自动重启；远程与本机 Docker 均提供 `docker ps` 候选自动扫描；明确不做无 SSH 的远程直连 HTTPS 入口（安全原因）。
 > - v0.3 本机 Docker 容器发现：本机 `docker-exec` 模式通过本机 `docker ps` 自动列出运行中容器，用户从候选选择/刷新后填入容器名（无名称时用 ID）；保留手动输入回退，新增只读本地 API 与安全约束。
@@ -43,7 +44,7 @@
 
 ### 1.3 非目标（首期不做）
 
-- **不自动发现进程、端口或 token。** Docker 容器候选由 `docker ps` 自动列出（本机在进入模式/打开配置/刷新时；远程在显式点击扫描/刷新时，已保存配置可自动扫描一次）；不读取容器日志或 token、不自动探测 DSH 端口，也不自动连接或保存扫描结果。
+- **不自动发现普通进程、端口或 token。** Docker 容器候选由 `docker ps` 自动列出（本机在进入模式/打开配置/刷新时；远程在显式点击扫描/刷新时，已保存配置可自动扫描一次），容器扫描本身不读取日志；**仅 Docker 载体**在用户选择扫描候选或显式点击「自动识别 token 与 DSH_HOME」时，才读取该容器当前运行的配置与启动日志（`docker inspect` / `docker logs`）以识别 `DSH_HOME`、token 与目标地址/端口。识别不自动连接、不自动保存；失败保留手动输入。普通 `ssh-tcp` / `local-tcp` 宿主进程不做日志/token 自动识别。
 - **不接管生命周期**：不提供停止、重启、升级、恢复外部实例；外部实例重启或 token 轮换后，由用户更新接入信息后重连。
 - **不向外部实例注入或同步配置**：不做 `local-proxy` / `local-env` 模型凭据注入、第三方模型提供商同步、默认模型同步、npm 网络与环境变量注入；外部实例使用自己的模型配置与凭据。
 - **不做配置/数据同步、模型/环境注入与插件更新**：不把本地插件配置、数据、模型供应商、默认模型、npm 网络或环境变量写入外部实例；仅允许经显式确认的插件安装/卸载（走外部 DSH 自身的 `pluginManager`）。插件更新、配置/数据同步等仍由外部实例自己的 UI 操作，或后续另行评审。
@@ -216,6 +217,7 @@ interface AttachHostRecord {
 | GET | `/machines/:id/plugins` | attach 主机已连接时可用（插件清单） |
 | GET | `/local-docker/containers` | 本机只读：通过本机 `docker ps` 返回运行中容器候选与可用性状态，供「本机 Docker 容器」表单选择；失败不抛 500，返回 `available=false` 与原因；结构见 7.3 |
 | POST | `/remote-docker/containers` | 远程只读扫描：用表单中的 SSH 参数（或已保存 attach 主机的 SSH/密码）临时执行远端 `docker ps`，返回同结构的容器候选与可用性；不保存配置/密码、不写日志；结构见 7.3 |
+| POST | `/docker-runtime/detect` | 仅 Docker 模式：按 `via`（`local`/`ssh`）与容器名读取 `docker inspect` 与本次运行 `docker logs`，返回 `DSH_HOME`、目标 IP/端口与 token（仅同源响应用于表单自动填充）；不保存、不写日志；结构见 7.3 |
 | POST | `/runtime/stop` | attach 主机返回稳定错误 `NOT_MANAGED`，不执行任何远端 operation |
 | POST | `/plugins/plan` | attach 主机只允许生成插件 `install` / `uninstall`（含批量）计划：忽略/拒绝配置与数据同步开关，显示「将修改外部实例插件、不自动重启、无本地备份」告警；`update` / `sync` 动作返回 `ATTACH_UNSUPPORTED_OPERATION` |
 | POST | `/plugins/apply` | attach 主机必须带 `confirmExternal: true`（用户显式确认后由 UI 附带），否则返回 `ATTACH_CONFIRMATION_REQUIRED`；仅执行计划中的安装/卸载，不执行配置/数据同步，不自动重启；构建脚本审批沿用现有独立确认 |
@@ -230,8 +232,8 @@ interface AttachHostRecord {
 - 基本信息：名称；仅 SSH 载体需要 SSH 主机、端口（22）、用户名、私钥路径（可选）、密码（可选，只写），与现有手动机器的 SSH 表单一致并复用同一套连接校验。本机载体不显示 SSH 字段。
 - 接入方式（四选一，按「运行位置 + 接入载体」区分）：
   - 「SSH 转发（端口已可达）」：目标地址默认 `127.0.0.1`、目标端口必填。提示可填宿主机回环端口、已发布端口或可从宿主访问的容器 IP；说明目标地址由 SSH 宿主机解析。
-  - 「远程 Docker 容器（SSH + docker exec）」：填写 SSH 连接后点击「扫描远程容器」，插件用当前 SSH 参数临时连接宿主机执行远端 `docker ps`，列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）；仍允许手动输入，扫描失败时可刷新重试并查看原因。打开已保存的此类主机配置且 SSH 密码已保存（或使用密钥）时可自动扫描一次；新建或修改 SSH 参数后由用户点击扫描，避免每次输入都发起 SSH 连接。其余填写容器内端口（默认 3080）、可选 Node 路径（默认 `node`）以及**可选容器内目标地址**（默认 `127.0.0.1`；若容器内 DSH 只监听容器网卡 IP，如启动 URL 显示的 `172.18.0.7`，填该地址）；粘贴启动 URL 时可自动带出非回环主机名与端口。提示不要求发布端口、不改变容器监听地址，但要求 SSH 账号能执行 `docker exec` 且容器内有 Node。
-  - 「本机 Docker 容器（本机 docker exec）」：不需要 SSH。进入该模式、打开已保存的此类主机配置或点击刷新时，表单自动调用本机 `docker ps` 列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）；仍允许手动输入。扫描不可用时在字段下方显示原因，保留手动输入回退。其余填写容器内端口（默认 3080）、可选 Node 路径与可选容器内目标地址（同上，默认 `127.0.0.1`）；提示适用于本机 Docker Desktop 的 Linux 容器或本机 Docker Engine，要求本机 DSH 进程可执行 `docker` CLI 且容器内有 Node。**自动扫描只获取容器身份与展示元数据，不获取 token 或自动决定 DSH 端口，也不自动连接。**
+  - 「远程 Docker 容器（SSH + docker exec）」：填写 SSH 连接后点击「扫描远程容器」，插件用当前 SSH 参数临时连接宿主机执行远端 `docker ps`，列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID）并**自动尝试识别运行时元数据**（见 7.3：读取容器本次运行日志与 inspect 配置填入 token、DSH_HOME、目标 IP/端口；也可点击「自动识别 token 与 DSH_HOME」手动触发）；仍允许手动输入，扫描失败时可刷新重试并查看原因。打开已保存的此类主机配置且 SSH 密码已保存（或使用密钥）时可自动扫描一次；新建或修改 SSH 参数后由用户点击扫描，避免每次输入都发起 SSH 连接。其余填写容器内端口（默认 3080）、可选 Node 路径（默认 `node`）以及**可选容器内目标地址**（默认 `127.0.0.1`；识别到非回环 IP 时会自动填入，例如 `172.18.0.7`）；粘贴启动 URL 时可自动带出非回环主机名与端口。提示不要求发布端口、不改变容器监听地址，但要求 SSH 账号能执行 `docker exec` 且容器内有 Node。
+  - 「本机 Docker 容器（本机 docker exec）」：不需要 SSH。进入该模式、打开已保存的此类主机配置或点击刷新时，表单自动调用本机 `docker ps` 列出运行中容器；候选显示名称/短 ID、镜像、状态与端口摘要，支持搜索。选择候选后自动填入「容器名/ID」（优先名称，无名称用 ID），并自动尝试从本机 `docker inspect`/`docker logs` 识别运行时元数据（也可手动点击识别）；仍允许手动输入。扫描不可用时在字段下方显示原因，保留手动输入回退。其余填写容器内端口（默认 3080）、可选 Node 路径与可选容器内目标地址（同上，默认 `127.0.0.1`）；提示适用于本机 Docker Desktop 的 Linux 容器或本机 Docker Engine，要求本机 DSH 进程可执行 `docker` CLI 且容器内有 Node。**扫描只获取容器身份与展示元数据；选择后的自动识别另行读取当前运行日志与配置，不自动连接或保存。**
   - 「本机端口直连（127.0.0.1）」：只填本机端口。适用于已通过 `-p 127.0.0.1:<端口>:<端口>` 发布到本机回环的 Docker 容器，或本机宿主直接启动的 DSH。
 - 启动 token：一个密码型输入框 / 文本域，可粘贴完整的启动 URL（界面本地解析出 `token`，不展示也不写日志）；或单独粘贴 token。已保存时只显示「已保存」，留空表示保留，另设「清除」，与现有 SSH 密码的只写语义一致。若粘贴的 URL 带有端口且目标端口为空，可在表单中自动填入（用户仍可修改）。
 - 高级（可选）：`DSH_HOME`（位于载体对应命名空间内的绝对路径）。提示「仅用于只读列出工作区；不提供时仍可连接并打开远端窗口，只是主机卡不显示工作区快捷入口」。Docker 容器模式填容器内路径；本机端口直连只有目标本就是本机宿主 DSH 时该路径才可直接读取，已发布端口的容器请留空或改用 Docker 容器模式。
@@ -373,8 +375,18 @@ interface DockerContainerCandidate {
 
 **选择与输入语义**：
 
-- 用户选中候选后表单写入 `container = name`（可读且在容器重启后通常保持稳定；无名称时用 `shortId` 兜底），同时显示短 ID 辅助辨识。只修改容器字段，不自动改动 `targetPort`、`nodePath` 或 token。已保存容器不在当前运行列表时保留该值并标注「当前未在运行列表中」，允许刷新或重新选择。
+- 用户选中候选后表单写入 `container = name`（可读且在容器重启后通常保持稳定；无名称时用 `shortId` 兜底），同时显示短 ID 辅助辨识，并自动尝试运行时元数据识别（见下方）；`nodePath` 不会被自动修改，识别不到的字段保持原值。已保存容器不在当前运行列表时保留该值并标注「当前未在运行列表中」，允许刷新或重新选择。
 - 候选为可搜索下拉，同时保留手动输入容器名/ID。扫描失败、刚启动的容器尚未出现、或用户要填写未列出容器时都可直接输入；点击刷新重新扫描。扫描结果只在表单内使用，不写入 `attach-hosts.json`，不作为后台缓存。候选最终仍以连接时 `docker exec` 是否成功为准；容器改名/重建后刷新并重新选择即可。
+
+**Docker 运行时元数据识别（`DSH_HOME` / token / 目标地址）**：
+
+- **范围**：仅 `docker-exec` 的远程（SSH）与本机（本机 Docker CLI）容器模式。普通 `ssh-tcp` / `local-tcp` 宿主进程不读取进程日志，token 与 `DSH_HOME` 仍由用户填写；本机 Docker 识别要求本机 DSH 进程的 PATH 中能找到 `docker`。
+- **触发**：用户从扫描候选选择容器（输入值匹配候选名/ID）时自动尝试一次；或点击「自动识别 token 与 DSH_HOME」按钮。不后台轮询，不在扫描 `docker ps` 时读取日志，也不自动连接/保存。
+- **只读命令**：先 `docker inspect <container>`（固定命令/参数，容器名经校验）读取 `State.Running`、`State.StartedAt`、`Config.Env`；容器未运行则识别失败。再 `docker logs --tail 5000 --since <State.StartedAt> <container>` 只读取**当前这次运行**的日志（避免拿到上次启动遗留的旧 token），合并 stdout/stderr；远程经 SSH 执行（超时/输出上限，复用与扫描相同的 SSH 参数与 `attachHostId` 已保存密码规则），本机用 `execFile('docker', [...])`，均不经过 shell 拼接用户输入。
+- **解析**：`DSH_HOME` 优先取 `Config.Env` 中的 `DSH_HOME=`，否则解码日志里的 `DSH_HOME=...`（如 `[dsh] DSH_HOME=/home/dsh/.dsh`）；token 取最后一条 `dsh web: http(s)://.../?token=...` 启动 URL 的 query 参数；`targetPort` 与 URL 端口一致；仅当 URL host 是**非回环 IP 字面量**（如 `172.18.0.7`）时自动填 `targetHost`，若是域名（可能来自 `--public-url`）则保留默认 `127.0.0.1` 以免误填。
+- **返回与保存**：`POST /api/dsh-remote-workspace/docker-runtime/detect` 返回 `{ found, token?, dshHome?, targetHost?, targetPort?, missing: ('token'|'dshHome')[], message? }`。token 只在这次显式/选候选的响应中交给同源本地表单用于填入只写输入框，**响应不缓存、不写日志、不落盘**；点击「保存接入配置」后才写入本地 `machine-secrets.json`。`found` 表示找到 token；部分命中时填入命中的字段并提示缺少项，全部失败时保留用户已填/已保存的 token 与 `DSH_HOME` 并允许手改。
+- **失败与限制**：`docker inspect` / `docker logs` 失败、超时、权限不足、容器未运行、`printUrl: false`、日志被关闭/轮转、使用不含 DSH 启动行的日志驱动时都返回缺失项与脱敏原因（`token=...` 被替换为 `token=***`），不回显容器日志正文；用户可继续手动填 token/`DSH_HOME`。该识别依赖容器自身输出 token 的启动日志，不等价于从 DSH API 获取凭据；未启动/已停止的容器需启动后重新识别。
+- **安全边界**：`docker logs` 会暴露容器 stdout/stderr，其中可能含 DSH 启动 token 或其他应用日志。本功能只在用户主动选择候选或点击识别时执行（不自动、不后台），token 视同外部实例凭据仅保存在本地；请只在受信任的本机 DSH 上使用，不要把识别结果分享到对话或日志。
 
 ### 7.4 `docker-exec`：容器内 stdio 中继（远程经 SSH / 本机经本机 Docker CLI）
 
@@ -454,7 +466,8 @@ interface DockerContainerCandidate {
 - `src/host/ssh/transport.ts`：新增 `openExec`（M2，仅远程 `docker-exec via ssh` 使用）。
 - 新文件：`src/host/attach/`（配置校验、载体接口、`ssh-tcp` / `local-tcp` 载体、`docker-exec` 载体的两种启动方式——SSH exec 与本机 `child_process.spawn`、Docker 中继脚本及控制端 mux、Docker 容器发现）。中继 mux 与现有 WSL relay 的帧思路可相互参考，但为避免回归，首期不必强行合并 WSL 实现；如抽取共用模块须保持 WSL 测试全绿。
 - `src/host/attach/docker-discovery.ts`：共享 `DockerContainerCandidate` 解析/白名单/条数上限/原因分类；`discoverLocalDockerContainers()` 以 `execFile` 调 `docker ps --no-trunc --format '{{json .}}'`；`discoverRemoteDockerContainers(ssh, password)` 复用 `SshTransport.connect`/`runCommand` 临时执行同一命令并关闭连接；不持久化扫描结果或密码，便于假 SSH 单测。
-- `src/host/routes.ts`：新增 `/attach-hosts` 系列路由与输入白名单，以及 `GET /local-docker/containers`、`POST /remote-docker/containers`；扫描接口失败返回结构化 `available=false` 而非 500；不复用托管 `setMachineConfig` 的字段。
+- `src/host/attach/runtime-detect.ts`：`detectLocalDockerRuntime` / `detectRemoteDockerRuntime` 以只读 `docker inspect` + 当前运行 `docker logs` 识别 `DSH_HOME`、token、目标 IP/端口；解析与诊断脱敏独立可单测；不写本地存储/日志，不保存表单。
+- `src/host/routes.ts`：新增 `/attach-hosts` 系列路由与输入白名单，以及 `GET /local-docker/containers`、`POST /remote-docker/containers`、`POST /docker-runtime/detect`；扫描接口失败返回结构化 `available=false` 而非 500；不复用托管 `setMachineConfig` 的字段。
 - `src/host/tools.ts` / `commands.ts`：不新增接收密钥的工具；attach 主机允许 `remote_plugin_plan` / `remote_plugin_apply` / `remote_plugin_uninstall`（以及对应 slash 命令）但只接受安装/卸载，必须经过现有一次性审批门禁，命令 `apply` 需显式 `--confirm-external`；审批描述中列出外部实例与变更；`remote_plugin_sync`、`update`、`stop_runtime` 等返回 `ATTACH_UNSUPPORTED_OPERATION` / `NOT_MANAGED`；`list`/`status` 可显示「已接入（外部）」。
 - `src/client/*`：工作区页「接入已有运行时」入口与表单/配置弹窗（四种接入方式；本机方式隐藏 SSH 字段；本机 Docker 模式进入/打开配置即自动扫描，远程 Docker 模式提供「扫描远程容器」/刷新并在已保存配置打开时自动扫描一次；均可搜索、可手动输入回退、显示加载/失败/空列表状态）。主机卡片按 ownership 隐藏停止、展示「外部实例」徽标；插件页允许安装/卸载但禁用更新、配置同步、数据同步与备份恢复，增加外部变更告警与二次确认对话框（显式 `confirmExternal`）；安装/卸载结果显示需手动重启提示；补充 `locales` 中英文文案。`WindowMode`、浮层标签管理与 `RemoteShell` 无需按来源改动。
 - `README.md` / `docs/design.md`：功能说明与交叉链接在实现版本更新；本文为当前设计依据。
@@ -481,7 +494,7 @@ MachineSession = ManagedSession | AttachedSession
 4. **对 DSH 栅栏的依赖**：本地网关让 DSH 看到的 Host/Origin 为 `http://127.0.0.1:<localPort>`，属于 loopback，被 DSH 0.3 接受；网关不修改头。这同时意味着本地任何能访问该回环端口的进程都在 DSH 的访问边界内——与现有托管隧道相同；插件不额外暴露端口。
 5. **写操作仅限经显式确认的插件安装/卸载**：除用户显式确认后经外部 DSH 自身 `pluginManager` 执行的插件安装/卸载外，连接路径不创建远端/容器目录或文件，不写 `run/remote.json`，不修改 profile、配置或数据；不做配置/数据同步，本地插件不为外部实例创建备份或回滚快照。`docker-exec` 中继脚本通过命令行常量传入、不落盘，不监听 TCP；退出连接即清理本地子进程与通道。`dshHome` 只读读取，不写回。外部 DSH 自身运行产生的数据读写不受影响。
 6. **外部实例写操作的显式确认**：插件安装/卸载的 Plan 预览必须标注「外部实例、动作、插件名/版本、将修改其插件、不自动重启、不备份/同步配置与数据」；UI 二次确认框默认焦点在取消、不提供「以后不再提醒」/永久放行；用户点击确认后调用才附带 `confirmExternal: true`，服务端缺少该标记一律拒绝。agent 工具与 slash 命令必须经 DSH 现有的一次性审批或在命令中显式传入确认参数，审批描述中列出外部变更；构建脚本审批保持独立，不因本次确认而自动批准。`restart-required` 仅提示用户自行重启外部实例，绝不自动重启。
-7. **Docker 容器发现为受控只读查询**：本机用固定 argv `execFile('docker', ...)`、无 shell；远程用固定命令经 SSH 执行，不接受用户拼接输入；只返回名称、ID、镜像、状态、端口等白名单字段，不读取或返回环境变量、Labels、Mounts、Command、日志或 token。仅经已鉴权同源本地 API 交给表单；结果不持久化、不写操作日志（错误消息截断脱敏）；失败降级手动输入；本机在进入模式/打开配置/刷新时自动扫描，远程在显式点击扫描/刷新或打开已保存且凭据齐全的配置时扫描一次，不做后台轮询。远程扫描请求中的 SSH 密码仅驻留内存、不落盘不写日志，临时 SSH 连接结束即关闭并沿用 `known-hosts` TOFU；仅当未修改 SSH 目标且未提供新密码时才按 `attachHostId` 复用已保存密码。
+7. **Docker 容器发现为受控只读查询；运行时识别为显式只读动作**：`docker ps` 扫描用固定 argv `execFile('docker', ...)`（本机）或固定 SSH 命令（远程），不接受用户拼接输入，只返回名称、ID、镜像、状态、端口等白名单字段，不读取环境变量、Labels、Mounts、Command、日志或 token。**另有的 Docker 运行时识别**（仅 `docker-exec` 模式，用户选择候选或点击按钮时触发）只读执行 `docker inspect` 与 `docker logs --since <StartedAt>` 以获取 `DSH_HOME`/token/目标 IP/端口；`docker logs` 正文只在服务端内存解析、不写日志、不回显，错误诊断会把 `token=...` 脱敏；结果仅经已鉴权同源本地 API 交给表单，token 只在这次响应中用于填只写输入框，不落盘直到用户保存。远程扫描/识别的请求密码仅驻留内存、不落盘不写日志，临时 SSH 连接结束即关闭并沿用 `known-hosts` TOFU；仅当未修改 SSH 目标且未提供新密码时才按 `attachHostId` 复用已保存密码。普通 `ssh-tcp`/`local-tcp` 不做日志/token 自动识别。
 8. **最小权限与提示**：远程接入的 SSH 账号需要能登录并（M2）执行 `docker exec`；本机 Docker 模式需要本机 DSH 进程的用户能执行 `docker` CLI、访问 Docker daemon 且容器内有 Node。`docker` 权限通常等价于宿主机 root，属于用户已持有的权限，插件不提升权限。容器内 helper 以 `docker exec` 默认用户运行，只连接配置校验通过的容器回环端口。移除本地接入配置不改动远端或容器。建议界面/文档说明：不要把含 token 的启动 URL 分享给他人；token 等同于该实例的登录凭据；安装/卸载外部插件可能影响该实例稳定性，由用户显式决定。
 9. **资源与取消**：所有异步步骤（SSH 握手、本机子进程启动、中继握手、探活、容器扫描）响应 `AbortSignal`/超时；中继做帧长/缓冲上限与背压；网关关闭即销毁所有本地 socket；Docker 中继 child 退出后回收监听资源；`docker ps` 本地子进程/临时 SSH 连接超时或取消后终止/关闭。
 
@@ -491,7 +504,7 @@ MachineSession = ManagedSession | AttachedSession
 |---|---|---|
 | M0 验证 | 用真实 DSH 0.3 验证关键假设：loopback 栅栏；经 SSH 转发与本机 `local-tcp` 直连访问外部预启动实例的 HTTP+WS；`docker exec -i`（SSH exec 与本机子进程两种启动方式）stdio 中继可承载页面 WebSocket、静态资源与大流量；核对本机与远端 Docker CLI 的 `docker ps --no-trunc --format '{{json .}}'` 输出；核对真实 DSH `pluginManager` 安装/卸载返回（含 `restart-required`） | 验证记录；若发现协议差异先调整设计 |
 | M1 接入基础 + SSH / 本机端口直连 | 接入记录/密钥存储/CRUD 路由/表单与卡片；`AttachedSession` 分支与 `ensureAttached`；`Tunnel` 泛化；`ssh-tcp` 与 `local-tcp` 载体；打开窗口；可选 `dshHome` 只读工作区；外部插件清单；错误码、能力门禁与 i18n | 场景 H1/D1/D2（远程）与 L2/L3（本机已发布容器端口/本机宿主 DSH）可连接、可打开、可断开；外部进程 PID 与文件无变化；managed 回归全绿 |
-| M2 Docker exec 接入 + 容器候选发现（远程 + 本机） | `SshTransport.openExec`（远程）与本机 `docker` 子进程启动；Docker 中继脚本与 mux（OPEN/DATA/WINDOW/背压/清理）；`docker-exec` 的两种 `via` 与配置 UI；本机 `GET /local-docker/containers` 与远程 `POST /remote-docker/containers` 的 `docker ps` 候选（自动/显式扫描、候选下拉、刷新与手动回退）；`dshHome` 读取 | 场景 D3（远程容器）与 L1（本机容器，DSH 仅监听 `127.0.0.1` 且无发布端口）都可完整打开并交互；本机进入模式即自动列出运行中容器、远程点「扫描远程容器」可列出并选择；两者选择后自动填入名称、刷新后反映变化、扫描失败/Docker 不可用时显示原因且仍可手输；资源使用与长连接测试通过 |
+| M2 Docker exec 接入 + 容器候选发现 + 运行时元数据识别（远程 + 本机） | `SshTransport.openExec`（远程）与本机 `docker` 子进程启动；Docker 中继脚本与 mux（OPEN/DATA/WINDOW/背压/清理）；`docker-exec` 的两种 `via` 与配置 UI；本机 `GET /local-docker/containers` 与远程 `POST /remote-docker/containers` 的 `docker ps` 候选（自动/显式扫描、候选下拉、刷新与手动回退）；`POST /docker-runtime/detect` 从 inspect/当前运行日志识别 `DSH_HOME`、token、目标 IP/端口（选择候选自动尝试 + 手动按钮 + 失败保留手填）；`dshHome` 读取 | 场景 D3（远程容器）与 L1（本机容器）都可完整打开并交互；选择候选后自动填入名称并识别到 `DSH_HOME`/token/目标地址端口并可直接连接；`printUrl:false`/日志不含 URL 时提示缺少项且仍可手填；普通 `ssh-tcp`/`local-tcp` 不发起日志/token 识别；资源使用与长连接测试通过 |
 | M3 显式确认的插件安装/卸载（首期） | attach 的 `plan` / `apply` / 卸载只允许安装/卸载（含批量），强制关闭配置/数据同步；Plan 预览外部变更告警；独立二次确认与 `confirmExternal` 服务端校验；复用 `RemoteApi` 的 `inspect`/`installBundle`/`removeBundle`，构建脚本审批沿用现有流程；`restart-required` 只提示手动重启、不自动重启；agent/slash 审批与显式参数；插件页开放安装/卸载、禁用更新/同步等项 | 未确认时服务端拒绝（`ATTACH_CONFIRMATION_REQUIRED`）；确认后仅调用外部实例 pluginManager 完成安装或卸载，不写外部配置/数据、不创建本地备份、不调用重启/停止；需重启时给出提示且外部进程保持运行；`update`/`sync`/同步等仍明确拒绝；managed 回归全绿 |
 
 首期交付范围 = M1 + M2 + M3。已确认不做的项（无 SSH 直连 HTTPS、配置/数据同步、模型/环境注入、插件更新等）不在计划内。M0 的结论如与设计假设不符，应在本文档修订记录中更新后再进入实现。
@@ -516,6 +529,7 @@ MachineSession = ManagedSession | AttachedSession
   - 解析 `docker ps --no-trunc --format '{{json .}}'` 的逐行 JSON：多容器、名称缺失/含前导 `/`、字段缺失、非字符串字段、空输出、非 JSON 行、`>200` 条截断；断言仅返回白名单字段（`id/shortId/name/image/state/status/ports`），不泄漏其他字段。
   - 本机失败分类：模拟 `execFile` 的 `ENOENT`、非零退出（daemon 未启动/无权限）、超时、stderr/输出过长；断言返回 `available=false` 与对应 `reason`，不抛 500、不使表单不可用。断言调用为固定 argv、`timeout`/`maxBuffer`/`windowsHide` 生效、无 shell、不拼接表单输入。
   - 远程扫描：用假 SSH 验证 `POST /remote-docker/containers` 执行固定远端命令并解析同构候选；SSH 不可达/认证失败、远端无 docker、daemon 异常、超时、输出过大分别返回对应 `reason`；扫描结束总是关闭临时 transport；请求中的密码不落盘、不写日志、不回显，`attachHostId` 仅在 SSH 目标未改且未提供新密码时复用已保存密钥。
+  - 运行时识别：解析多行/带 ANSI 的 `DSH_HOME=...` 与最后一条 `dsh web:` 启动 URL（取最新 token，URL 编码正确解码）；`docker inspect` 的 Env/StartedAt/Running 解析；`--public-url` 域名不当作 `targetHost`，非回环 IP 字面量才填入；诊断消息中的 `token=...` 被脱敏；识别接口不写 `attach-hosts.json`/`machine-secrets.json`，容器未运行/日志不含 URL 时返回 `missing` 并保留手动输入。
   - UI 行为（组件/交互测试或手动验收支撑）：本机进入 Docker 模式自动扫描、远程点击「扫描远程容器」/刷新（已保存配置打开自动扫描一次）；加载/空列表/失败状态；选中候选把容器名写入 `container` 且不改端口/token；刷新后新容器出现；已保存容器不在运行时保留并标注；失败时仍可手动输入并连接。
 - **插件安装/卸载（显式确认）**：
   - `plan`：attach 仅允许 `install` / `uninstall`（含批量）；`syncConfig` / `syncData` 即使传 true 也被强制关闭/拒绝且不读取本地同步数据；`update` / `sync` 返回 `ATTACH_UNSUPPORTED_OPERATION`；计划预览标记 `external: true` 并带外部变更告警；计划绑定 attach 主机与远端插件指纹，不能跨主机复用。
@@ -528,8 +542,8 @@ MachineSession = ManagedSession | AttachedSession
 ### 11.2 真实集成测试（可用时加入 CI，Docker 不可用则跳过并记录）
 
 1. 远程 SSH：在测试宿主上用隔离 `DSH_HOME` 启动真实 DSH（**不经插件**），以默认 loopback 监听并记录启动 URL/token；用真实 SSH（容器/回环 sshd 均可）以 `ssh-tcp` 接入：连接成功、打开 UI 可建立会话/发送消息、`listBundles` 成功；断开后 DSH 进程 PID 不变；再次连接成功；错误 token 报 `ATTACH_AUTH_FAILED`；故意占用首选本地端口后能重新分配且 DSH 未重启；断言远端未出现插件托管根/`run/remote.json` 变更。
-2. 远程 Docker：启动真实 DSH Docker 容器，**仅监听容器回环且不发布端口**；调用 `POST /remote-docker/containers` 验证经 SSH 返回候选并包含该容器名称/短 ID/镜像/状态/端口摘要；选择候选自动填入名称，以 `docker-exec via ssh` 接入：打开 UI、创建/切换会话、WebSocket 长连接稳定，上传/下载或大资源通过中继无损坏；断开后中继退出、容器与 DSH 进程仍存活；再次连接成功。已发布端口到宿主机回环的 DSH 容器用 `ssh-tcp` 接入；可路由容器 IP 场景（如环境支持）用 `ssh-tcp` 指定 `targetHost` 接入。
-3. 本机 Docker（环境有 Docker Desktop/Linux 容器或 Docker Engine 时执行）：启动真实 DSH 容器，**仅监听容器回环且不发布端口**；调用 `GET /local-docker/containers` 验证返回 `available=true` 且候选包含该容器的名称、短 ID、镜像、状态与端口摘要；在表单选择候选后自动填入容器名称并以 `docker-exec via local` 接入：完整打开 UI 并交互，断开后本机中继子进程退出、容器与 DSH 进程仍存活，再次连接成功。另起一个 DSH 监听容器网卡并 `-p 127.0.0.1:<端口>:<端口>` 发布到本机回环，用 `local-tcp` 接入并验证同样可用。本机宿主直接运行的 DSH 用 `local-tcp` 接入作为 L3 补充。Docker daemon 停止或改用不含 `docker` 的 PATH 启动插件进程时，接口应返回对应不可用原因且表单仍可手动输入。
+2. 远程 Docker：启动真实 DSH Docker 容器；调用 `POST /remote-docker/containers` 验证经 SSH 返回候选并包含该容器名称/短 ID/镜像/状态/端口摘要；选择候选自动填入名称并调用 `POST /docker-runtime/detect` 验证从当前运行日志识别到 `DSH_HOME`、token、目标 IP/端口；以 `docker-exec via ssh` 接入：打开 UI、创建/切换会话、WebSocket 长连接稳定，上传/下载或大资源通过中继无损坏；断开后中继退出、容器与 DSH 进程仍存活；再次连接成功。已发布端口到宿主机回环的 DSH 容器用 `ssh-tcp` 接入；可路由容器 IP 场景（如环境支持）用 `ssh-tcp` 指定 `targetHost` 接入。
+3. 本机 Docker（环境有 Docker Desktop/Linux 容器或 Docker Engine 时执行）：启动真实 DSH 容器；调用 `GET /local-docker/containers` 验证返回 `available=true` 且候选包含该容器的名称、短 ID、镜像、状态与端口摘要；在表单选择候选后自动填入容器名称并从本机 `docker inspect`/`docker logs` 识别到 `DSH_HOME`/token/目标地址端口，以 `docker-exec via local` 接入：完整打开 UI 并交互，断开后本机中继子进程退出、容器与 DSH 进程仍存活，再次连接成功。另起一个 DSH 监听容器网卡并 `-p 127.0.0.1:<端口>:<端口>` 发布到本机回环，用 `local-tcp` 接入并验证同样可用。本机宿主直接运行的 DSH 用 `local-tcp` 接入作为 L3 补充。Docker daemon 停止或改用不含 `docker` 的 PATH 启动插件进程时，接口应返回对应不可用原因且表单仍可手动输入。
 4. 插件安装/卸载（有可用测试插件包时执行）：对已接入的真实外部 DSH 经 Plan 预览后不带确认调用 apply，断言被拒且远端插件清单不变；带显式确认后安装一个测试插件，验证远端清单出现该插件、外部 DSH 未被本地插件重启或停止（PID 不变）、未调用配置/数据同步或写入本地备份；再经显式确认卸载，清单恢复；若插件返回 `restart-required`，断言操作结果提示手动重启且外部进程仍由用户控制。安装过程使用外部实例自身的 npm 网络/环境。
 5. 安全断言：流程日志、操作快照、状态接口均无 token/密码；本地网关仅绑定 `127.0.0.1`；除显式确认的插件安装/卸载外，远程与容器内无插件写入文件；本机 `docker-exec` 子进程随断开被回收；扫描响应不包含容器环境变量、Labels、Mounts 或日志；远程扫描不持久化表单中的密码。
 
