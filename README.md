@@ -7,8 +7,6 @@ Remote Workspaces for DeepSeek Harness (v0.2): the remote machine runs the full 
 Design doc (Chinese): [docs/design.md](docs/design.md).
 Remote file upload/download bridge, DSH Desktop companion capability spec and Windows manual acceptance guide (Chinese): [docs/remote-file-transfer.md](docs/remote-file-transfer.md).
 
-本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
-
 ## English
 
 ### Requirements
@@ -169,6 +167,8 @@ DeepSeek Harness 的远程工作区插件（v0.2）：远端机器运行完整�
 
 设计文档见 [docs/design.md](docs/design.md)。
 远端文件上传/下载桥接、DSH Desktop 配套能力说明与 Windows 手动验收见 [docs/remote-file-transfer.md](docs/remote-file-transfer.md)。
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
 ### 环境要求
 
