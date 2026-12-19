@@ -464,7 +464,7 @@ function childDuplex(child) {
   return Duplex.from({ readable: child.stdout, writable: child.stdin })
 }
 
-function collectAtLeast(stream, expected) {
+function collectAtLeast(stream, expected, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let total = 0
@@ -481,9 +481,14 @@ function collectAtLeast(stream, expected) {
       reject(error)
     }
     const cleanup = () => {
+      clearTimeout(timer)
       stream.removeListener('data', onData)
       stream.removeListener('error', onError)
     }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`timed out waiting for ${expected} bytes (received ${total})`))
+    }, timeoutMs)
     stream.on('data', onData)
     stream.on('error', onError)
   })
@@ -503,7 +508,7 @@ async function waitExit(child, timeoutMs = 3000) {
   })
 }
 
-test('docker exec relay mux multiplexes channels and applies per-channel backpressure through the real helper script', async () => {
+test('docker exec relay mux multiplexes channels and applies per-channel backpressure through the real helper script', { timeout: 30000 }, async () => {
   const echoServer = net.createServer((socket) => {
     socket.on('data', (chunk) => socket.write(chunk))
     socket.on('error', () => {})
