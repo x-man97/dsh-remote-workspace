@@ -52,7 +52,7 @@ test(
     let paths
     let run
     try {
-      const home = (await transport.exec('echo "$HOME"', { timeoutMs: 30000 })).stdout.trim()
+      const home = (await transport.runCommand('echo "$HOME"', { timeoutMs: 30000 })).stdout.trim()
       assert.ok(home.startsWith('/'), 'could not resolve the WSL home directory')
       const dshVersion = process.env.DRW_WSL_IT_DSH_VERSION ?? REMOTE_DSH_VERSION
       const settings = {

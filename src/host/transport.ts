@@ -54,8 +54,8 @@ export interface RelayConfig {
 export interface RemoteTransport {
   readonly kind: RemoteTransportKind
   readonly isClosed: boolean
-  exec(command: string, options?: ExecOptions): Promise<ExecResult>
-  execChecked(command: string, options?: ExecOptions): Promise<ExecResult>
+  runCommand(command: string, options?: ExecOptions): Promise<ExecResult>
+  runChecked(command: string, options?: ExecOptions): Promise<ExecResult>
   sftp(): Promise<RemoteFs>
   forwardOut(remoteHost: string, remotePort: number): Promise<RemoteChannel>
   forwardIn(remoteAddress: string, remotePort: number, onConnect: (channel: RemoteChannel) => void): Promise<number>

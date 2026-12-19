@@ -51,18 +51,19 @@ export const en: Record<keyof typeof zh, string> = {
   'addMachine.name': 'Display name (optional)',
   'addMachine.namePlaceholder': 'Training box',
   'addMachine.identityFile': 'Private key path (optional)',
+  'addMachine.identityFilePlaceholder': 'Full path to private key file',
   'addMachine.password': 'SSH password (optional)',
   'addMachine.passwordPlaceholder': 'Leave blank to use a private key / ssh-agent',
   'addMachine.adding': 'Adding…',
   'addMachine.submit': 'Add Host',
   'addMachine.advanced': 'Advanced options (npm network, mirrors and model credentials)',
   'addMachine.hint':
-    'Hosts from ~/.ssh/config are read automatically (WSL on Windows). Without a key path, ~/.ssh/id_ed25519, id_rsa and ssh-agent are tried; host keys are pinned on first connect (TOFU).',
+    'Hosts from the SSH config file are read automatically (WSL on Windows). Without a key path, default private keys and ssh-agent are tried; host keys are pinned on first connect (TOFU).',
 
   'config.title': 'Configure · {name}',
   'config.subtitle': 'Applies to this host: connection, runtime and model credentials',
   'config.sshTitle': 'SSH Connection',
-  'config.sshConfigHint': '~/.ssh/config host: changes are saved as local overrides only.',
+  'config.sshConfigHint': 'SSH config host: changes are saved as local overrides only.',
   'config.password': 'Password (optional)',
   'config.passwordPlaceholder': 'Enter a password to use password authentication',
   'config.passwordSetPlaceholder': 'Password saved; leave blank to keep it',
@@ -99,12 +100,13 @@ export const en: Record<keyof typeof zh, string> = {
   'workspaces.toolbarHint':
     'Local DSH {version} · manage hosts only, remote workspaces appear after connecting · isolated root ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    'No hosts yet. On Windows, local WSL distributions are discovered automatically; you can also click "Add SSH Host" or add a Host entry in ~/.ssh/config and refresh.',
+    'No hosts yet. On Windows, local WSL distributions are discovered automatically; you can also click "Add SSH Host" or add a Host entry in the SSH config file and refresh.',
   'workspaces.hiddenExpand': 'Show hidden hosts ({count})',
   'workspaces.hiddenCollapse': 'Collapse hidden hosts ({count})',
   'workspaces.allHidden': 'All hosts are hidden ({count}); use the button below to show them again.',
 
   'machine.manual': 'Manual',
+  'machine.sshConfigBadge': 'SSH config',
   'machine.wslBadge': 'WSL',
   'machine.wslMeta': 'WSL · {distro}',
   'machine.hide': 'Hide',

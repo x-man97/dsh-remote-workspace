@@ -262,7 +262,7 @@ export class SshTransport implements RemoteTransport {
     return this.closed
   }
 
-  exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+  runCommand(command: string, options: ExecOptions = {}): Promise<ExecResult> {
     return new Promise((resolve, reject) => {
       const timeoutMs = options.timeoutMs ?? 120000
       const maxBytes = options.maxBytes ?? 1024 * 1024
@@ -314,8 +314,8 @@ export class SshTransport implements RemoteTransport {
     })
   }
 
-  async execChecked(command: string, options: ExecOptions = {}): Promise<ExecResult> {
-    const result = await this.exec(command, options)
+  async runChecked(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+    const result = await this.runCommand(command, options)
     if (!result.timedOut && result.code === 0) return result
     const tail = `${result.stdout}\n${result.stderr}`.trim().split(/\r?\n/).slice(-8).join('\n')
     const reason = result.timedOut

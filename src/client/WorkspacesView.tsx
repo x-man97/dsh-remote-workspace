@@ -348,7 +348,7 @@ function AddMachineForm(props: {
         </div>
         <div className="drw-field" style={{ gridColumn: '1 / -1' }}>
           <label>{t('addMachine.identityFile')}</label>
-          <input className="drw-input drw-mono" value={identityFile} onChange={(event) => setIdentityFile(event.target.value)} placeholder="~/.ssh/id_ed25519" />
+          <input className="drw-input drw-mono" value={identityFile} onChange={(event) => setIdentityFile(event.target.value)} placeholder={t('addMachine.identityFilePlaceholder')} />
         </div>
         <div className="drw-field" style={{ gridColumn: '1 / -1' }}>
           <label>{t('addMachine.password')}</label>
@@ -530,7 +530,7 @@ function ConfigDialog(props: {
                     className="drw-input drw-mono"
                     value={identityFile}
                     onChange={(event) => setIdentityFile(event.target.value)}
-                    placeholder="~/.ssh/id_ed25519"
+                    placeholder={t('addMachine.identityFilePlaceholder')}
                   />
                 </div>
               </div>
@@ -774,7 +774,7 @@ export function WorkspacesView(props: {
               </span>
               <span className="drw-badge">
                 {machine.source === 'ssh-config'
-                  ? '~/.ssh/config'
+                  ? t('machine.sshConfigBadge')
                   : machine.source === 'wsl'
                     ? t('machine.wslBadge')
                     : t('machine.manual')}

@@ -49,18 +49,19 @@ export const zh = {
   'addMachine.name': '显示名称（可选）',
   'addMachine.namePlaceholder': '训练机',
   'addMachine.identityFile': '私钥路径（可选）',
+  'addMachine.identityFilePlaceholder': '私钥文件完整路径',
   'addMachine.password': 'SSH 密码（可选）',
   'addMachine.passwordPlaceholder': '留空则使用私钥 / ssh-agent',
   'addMachine.adding': '添加中…',
   'addMachine.submit': '添加主机',
   'addMachine.advanced': '高级选项（npm 网络、镜像与模型凭据）',
   'addMachine.hint':
-    '自动读取 ~/.ssh/config 的 Host（Windows 也会列出 WSL）；未填私钥时依次尝试 ~/.ssh/id_ed25519、id_rsa、ssh-agent；首次连接固定主机密钥（TOFU）。',
+    '自动读取 SSH 配置中的 Host（Windows 也会列出 WSL）；未填私钥时依次尝试默认私钥与 ssh-agent；首次连接固定主机密钥（TOFU）。',
 
   'config.title': '配置 · {name}',
   'config.subtitle': '作用于该主机的连接、运行时与模型凭据',
   'config.sshTitle': 'SSH 连接',
-  'config.sshConfigHint': '~/.ssh/config 主机：改动仅保存为本地覆盖，不改写原文件。',
+  'config.sshConfigHint': '来自 SSH 配置的主机：改动仅保存为本地覆盖，不改写原文件。',
   'config.password': '密码（可选）',
   'config.passwordPlaceholder': '输入密码以使用密码登录',
   'config.passwordSetPlaceholder': '已保存密码；留空保持不变',
@@ -97,12 +98,13 @@ export const zh = {
   'workspaces.toolbarHint':
     '本地 DSH {version} · 只维护主机，连接后显示远端工作区 · 隔离根 ~/.dsh-remote-workspace/',
   'workspaces.noMachines':
-    '还没有可用的主机。Windows 下会自动发现本机 WSL 分发版；也可点击「添加 SSH 主机」，或在 ~/.ssh/config 中配置 Host 后刷新。',
+    '还没有可用的主机。Windows 下会自动发现本机 WSL 分发版；也可点击「添加 SSH 主机」，或在 SSH 配置中配置 Host 后刷新。',
   'workspaces.hiddenExpand': '显示已隐藏的主机（{count}）',
   'workspaces.hiddenCollapse': '收起已隐藏的主机（{count}）',
   'workspaces.allHidden': '所有主机均已隐藏（{count} 台），点击下方按钮可重新显示。',
 
   'machine.manual': '手动登记',
+  'machine.sshConfigBadge': 'SSH 配置',
   'machine.wslBadge': 'WSL',
   'machine.wslMeta': 'WSL · {distro}',
   'machine.hide': '隐藏',

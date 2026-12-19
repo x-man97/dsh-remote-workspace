@@ -1106,7 +1106,7 @@ export class RemoteWorkspaceService {
         op?.log(t('connect.log.sshConnected', { target: `${machine.user}@${machine.host}:${machine.port}` }))
       }
 
-      const homeResult = await transport.exec('echo "$HOME"', { timeoutMs: 15000 })
+      const homeResult = await transport.runCommand('echo "$HOME"', { timeoutMs: 15000 })
       throwIfAborted()
       const remoteHome = homeResult.stdout.trim()
       if (!remoteHome.startsWith('/')) throw new Error(t('error.remoteHome', { output: remoteHome.slice(0, 120) }))
@@ -1277,7 +1277,7 @@ export class RemoteWorkspaceService {
           run = undefined
           const files =
             stalePidFile === undefined ? shq(rpaths.runFile) : `${shq(rpaths.runFile)} ${shq(stalePidFile)}`
-          await transport.exec(`rm -f ${files}`, { timeoutMs: 15000 }).catch(() => undefined)
+          await transport.runCommand(`rm -f ${files}`, { timeoutMs: 15000 }).catch(() => undefined)
         }
       }
       throwIfAborted()
@@ -1424,7 +1424,7 @@ export class RemoteWorkspaceService {
         try {
           let paths = session?.paths
           if (paths === undefined) {
-            const home = (await transport.exec('echo "$HOME"', { timeoutMs: 15000 })).stdout.trim()
+            const home = (await transport.runCommand('echo "$HOME"', { timeoutMs: 15000 })).stdout.trim()
             const settings = this.getSettings()
             paths = resolveRemotePaths(home, settings, settings.dshVersionOverride || this.paths.dshVersion)
           }

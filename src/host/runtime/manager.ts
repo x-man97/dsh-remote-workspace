@@ -89,7 +89,7 @@ export async function probeRemote(transport: RemoteTransport, t: Translator): Pr
     'echo "CURL=$(command -v curl 2>/dev/null || true)"',
     'echo "TAR=$(command -v tar 2>/dev/null || true)"',
   ].join('\n')
-  const result = await transport.exec(script, { timeoutMs: 30000 })
+  const result = await transport.runCommand(script, { timeoutMs: 30000 })
   const values: Record<string, string> = {}
   for (const line of result.stdout.split(/\r?\n/)) {
     const idx = line.indexOf('=')
@@ -222,7 +222,7 @@ export async function ensureNode(
   const nodePath = posix.join(nodeDir, 'bin', 'node')
   const nodeBinDir = posix.join(nodeDir, 'bin')
   let installed = false
-  const check = await transport.exec(`test -x ${shq(nodePath)} && ${shq(nodePath)} -v 2>/dev/null || true`, { timeoutMs: 30000 })
+  const check = await transport.runCommand(`test -x ${shq(nodePath)} && ${shq(nodePath)} -v 2>/dev/null || true`, { timeoutMs: 30000 })
   if (satisfies(check.stdout)) installed = true
   if (!installed) {
     if (options.localDownload !== true && !probe.hasCurl) {
@@ -266,7 +266,7 @@ export async function ensureNode(
             }),
           )
         }
-        await transport.execChecked(`mkdir -p ${shq(paths.runtimeDir)}`, { timeoutMs: 30000 })
+        await transport.runChecked(`mkdir -p ${shq(paths.runtimeDir)}`, { timeoutMs: 30000 })
         const sftp = await transport.sftp()
         await sftp.putFile(localArchive, archive, 0o600)
       } finally {
@@ -279,7 +279,7 @@ export async function ensureNode(
         `rm -f ${shq(archive)}`,
         `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
       ].join(' && ')
-      await transport.execChecked(script, { timeoutMs: 600000 })
+      await transport.runChecked(script, { timeoutMs: 600000 })
       options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
     } else {
       const attempts = urls.map(
@@ -297,7 +297,7 @@ export async function ensureNode(
         `rm -f ${shq(archive)}`,
         `test -x ${shq(nodePath)} && ${shq(nodePath)} -v`,
       ].join(' && ')
-      await transport.execChecked(script, { timeoutMs: 600000 })
+      await transport.runChecked(script, { timeoutMs: 600000 })
       options.log(t('runtime.log.nodeInstalled', { version: REMOTE_NODE_VERSION, dir: nodeDir }))
     }
   } else if (options.logReuse !== false) {
@@ -369,7 +369,7 @@ export async function ensureRuntime(
   const runtimeBinDir = posix.join(appDir, 'bin')
   const pnpmWrapper = posix.join(runtimeBinDir, 'pnpm')
 
-  const checkApp = await transport.exec(
+  const checkApp = await transport.runCommand(
     `test -f ${shq(dshBin)} && test -f ${shq(pnpmCjs)} && echo OK || echo MISSING`,
     { timeoutMs: 30000 },
   )
@@ -392,8 +392,8 @@ export async function ensureRuntime(
       `${proxyPrefix}${registryEnv}${npmCommand} install ${registryArgs}${npmProxyArgs}--prefix ${shq(appDir)} --no-audit --no-fund --no-package-lock --loglevel=error ` +
         `@deepseek-ai/dsh@${shq(paths.dshVersion)} pnpm@${shq(options.pnpmVersion)}`,
     ].join(' && ')
-    await transport.execChecked(script, { timeoutMs: 1200000, maxBytes: 4 * 1024 * 1024 })
-    const verify = await transport.exec(
+    await transport.runChecked(script, { timeoutMs: 1200000, maxBytes: 4 * 1024 * 1024 })
+    const verify = await transport.runCommand(
       `test -f ${shq(dshBin)} && test -f ${shq(pnpmCjs)} && echo OK || echo MISSING`,
       { timeoutMs: 30000 },
     )
@@ -411,7 +411,7 @@ export async function ensureRuntime(
     'DRW_PNPM_EOF',
     `chmod +x ${shq(pnpmWrapper)}`,
   ].join('\n')
-  await transport.execChecked(wrapperScript, { timeoutMs: 30000 })
+  await transport.runChecked(wrapperScript, { timeoutMs: 30000 })
 
   return {
     version: paths.dshVersion,
@@ -434,7 +434,7 @@ export async function ensureProfile(
   t: Translator,
 ): Promise<void> {
   const manifest = posix.join(paths.profileDir, 'package.json')
-  const check = await transport.exec(`test -f ${shq(manifest)} && echo YES || echo NO`, { timeoutMs: 30000 })
+  const check = await transport.runCommand(`test -f ${shq(manifest)} && echo YES || echo NO`, { timeoutMs: 30000 })
   if (check.stdout.includes('YES')) return
   log(t('profile.log.init'))
   const initLog = posix.join(paths.logsDir, 'profile-init.log')
@@ -447,16 +447,16 @@ export async function ensureProfile(
       `> ${shq(initLog)} 2>&1`,
   ].join(' && ')
   try {
-    await transport.execChecked(script, { timeoutMs: 300000 })
+    await transport.runChecked(script, { timeoutMs: 300000 })
   } catch (error) {
-    const tail = await transport.exec(`tail -n 20 ${shq(initLog)} 2>/dev/null || true`, { timeoutMs: 15000 })
+    const tail = await transport.runCommand(`tail -n 20 ${shq(initLog)} 2>/dev/null || true`, { timeoutMs: 15000 })
     throw new Error(
       t('profile.error.initFailed', {
         detail: tail.stdout.trim().slice(-800) || (error as Error).message,
       }),
     )
   }
-  const verify = await transport.exec(`test -f ${shq(manifest)} && echo YES || echo NO`, { timeoutMs: 30000 })
+  const verify = await transport.runCommand(`test -f ${shq(manifest)} && echo YES || echo NO`, { timeoutMs: 30000 })
   if (!verify.stdout.includes('YES')) throw new Error(t('profile.error.missingManifest'))
   log(t('profile.log.done', { name: paths.profileName }))
 }
@@ -537,7 +537,7 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
 
 export async function isPidAlive(transport: RemoteTransport, pid: number): Promise<boolean> {
   try {
-    const result = await transport.exec(`kill -0 ${pid} 2>/dev/null && echo YES || echo NO`, { timeoutMs: 15000 })
+    const result = await transport.runCommand(`kill -0 ${pid} 2>/dev/null && echo YES || echo NO`, { timeoutMs: 15000 })
     return result.stdout.includes('YES')
   } catch {
     return false
@@ -669,7 +669,7 @@ async function cleanupStartFailure(
   if (pidFile !== undefined) commands.push(`rm -f ${shq(pidFile)}`)
   commands.push('true')
   try {
-    await transport.exec(commands.join('\n'), { timeoutMs: 15000 })
+    await transport.runCommand(commands.join('\n'), { timeoutMs: 15000 })
   } catch {
     // Best-effort cleanup; the original startup error is more important.
   }
@@ -711,7 +711,7 @@ export async function startRuntime(
     pidFile === undefined
       ? buildSshStartScript({ paths, rt, localPort, extraEnv })
       : buildWslStartScript({ paths, rt, localPort, extraEnv, pidFile })
-  const started = await transport.exec(script, { timeoutMs: 30000 })
+  const started = await transport.runCommand(script, { timeoutMs: 30000 })
   const launched = parseLaunchOutput(started.stdout)
   const pid = launched.pid
   if (pid === 0) {
@@ -721,7 +721,7 @@ export async function startRuntime(
   }
   options.log(t('runtime.log.processStarted', { pid }))
   if (pidFile !== undefined) {
-    await transport.exec(`rm -f ${shq(pidFile)}`, { timeoutMs: 15000 }).catch(() => undefined)
+    await transport.runCommand(`rm -f ${shq(pidFile)}`, { timeoutMs: 15000 }).catch(() => undefined)
   }
   throwIfAborted()
 
@@ -759,7 +759,7 @@ export async function startRuntime(
     if (url === undefined) {
       let tailText = ''
       try {
-        const tail = await transport.exec(`tail -n 12 ${shq(paths.logFile)} 2>/dev/null || true`, { timeoutMs: 15000 })
+        const tail = await transport.runCommand(`tail -n 12 ${shq(paths.logFile)} 2>/dev/null || true`, { timeoutMs: 15000 })
         tailText = tail.stdout
       } catch {
         tailText = ''
@@ -819,6 +819,6 @@ export async function stopRuntime(transport: RemoteTransport, paths: RemotePaths
     ...(run.pidFile === undefined ? [] : [`rm -f ${shq(run.pidFile)}`]),
     'true',
   ].join('; ')
-  await transport.exec(script, { timeoutMs: 30000 })
+  await transport.runCommand(script, { timeoutMs: 30000 })
   return true
 }

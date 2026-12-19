@@ -55,13 +55,13 @@ export class FakeTransport {
     return this.closed
   }
 
-  async exec(command, options = {}) {
+  async runCommand(command, options = {}) {
     this.execCalls.push({ command, options })
     return this.execHandler(command, options)
   }
 
-  async execChecked(command, options = {}) {
-    const result = await this.exec(command, options)
+  async runChecked(command, options = {}) {
+    const result = await this.runCommand(command, options)
     if (result.timedOut || result.code !== 0) throw new Error(`exec failed: ${result.stderr || result.stdout}`)
     return result
   }
@@ -145,13 +145,13 @@ export class LocalShellTransport {
     return this.closed
   }
 
-  async exec(command, options = {}) {
+  async runCommand(command, options = {}) {
     this.execCalls.push({ command, options })
     return runShell(command, options.timeoutMs ?? 120000)
   }
 
-  async execChecked(command, options = {}) {
-    const result = await this.exec(command, options)
+  async runChecked(command, options = {}) {
+    const result = await this.runCommand(command, options)
     if (result.timedOut || result.code !== 0) throw new Error(`exec failed: ${result.stderr || result.stdout}`)
     return result
   }

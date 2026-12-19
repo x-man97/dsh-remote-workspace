@@ -104,7 +104,7 @@ test(
       const rt = await prepareRuntime(root, { launcher: 'start-stop-daemon' })
       const pidFile = posix.join(paths.runDir, 'runtime-abc.pid')
       const script = buildWslStartScript({ paths, rt, localPort: 56124, extraEnv: {}, pidFile })
-      const result = await transport.exec(script, { timeoutMs: 20000 })
+      const result = await transport.runCommand(script, { timeoutMs: 20000 })
       assert.equal(result.code, 0, result.stderr)
       const parsed = parseLaunchOutput(result.stdout)
       assert.equal(parsed.launcher, 'start-stop-daemon')
@@ -144,7 +144,7 @@ test(
         extraEnv: {},
         pidFile: posix.join(paths.runDir, 'runtime-x.pid'),
       })
-      const result = await transport.exec(script, { timeoutMs: 20000 })
+      const result = await transport.runCommand(script, { timeoutMs: 20000 })
       assert.equal(result.code, 127)
       assert.match(result.stderr, /DRW_ERROR=neither setsid -f nor start-stop-daemon is available/)
       assert.equal(parseLaunchOutput(result.stdout).pid, 0)
@@ -219,7 +219,7 @@ test('WSL consecutive start/stop cycles replace the process and pidfile without 
     assert.equal(await isPidAlive(transport, first.pid), false)
     assert.equal(await isPidAlive(transport, second.pid), true)
     assert.deepEqual(await readdir(paths.runDir), ['remote.json'])
-    const proc = await transport.exec(`ps -o pid= -p ${first.pid} 2>/dev/null || true`, { timeoutMs: 5000 })
+    const proc = await transport.runCommand(`ps -o pid= -p ${first.pid} 2>/dev/null || true`, { timeoutMs: 5000 })
     assert.equal(proc.stdout.trim(), '', 'the old runtime process should be gone')
     assert.equal(await stopRuntime(transport, paths), true)
     assert.equal(await waitUntil(async () => !(await isPidAlive(transport, second.pid))), true)

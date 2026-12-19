@@ -302,12 +302,12 @@ export class WslTransport implements RemoteTransport {
     })
   }
 
-  exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+  runCommand(command: string, options: ExecOptions = {}): Promise<ExecResult> {
     return this.run(command, options)
   }
 
-  async execChecked(command: string, options: ExecOptions = {}): Promise<ExecResult> {
-    const result = await this.exec(command, options)
+  async runChecked(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+    const result = await this.runCommand(command, options)
     if (!result.timedOut && result.code === 0) return result
     const tail = `${result.stdout}\n${result.stderr}`.trim().split(/\r?\n/).slice(-8).join('\n')
     const reason = result.timedOut
@@ -351,7 +351,7 @@ export class WslTransport implements RemoteTransport {
 
   private async resolveRelayConfig(): Promise<RelayConfig> {
     if (this.relayConfig !== undefined) return this.relayConfig
-    const found = await this.exec('command -v node 2>/dev/null || true', { timeoutMs: 15000 })
+    const found = await this.runCommand('command -v node 2>/dev/null || true', { timeoutMs: 15000 })
     const nodePath = found.stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
     if (nodePath === '' || !nodePath.startsWith('/')) {
       throw new Error(this.t('wsl.error.relayNodeMissing'))
@@ -365,7 +365,7 @@ export class WslTransport implements RemoteTransport {
 
   private async ensureRelayScript(scriptPath: string): Promise<void> {
     if (this.writtenScripts.has(scriptPath)) return
-    await this.execChecked(`mkdir -p ${shq(posix.dirname(scriptPath))}`, { timeoutMs: 20000 })
+    await this.runChecked(`mkdir -p ${shq(posix.dirname(scriptPath))}`, { timeoutMs: 20000 })
     const fs = await this.sftp()
     await fs.writeFile(scriptPath, WSL_RELAY_SCRIPT, 0o600)
     this.writtenScripts.add(scriptPath)
