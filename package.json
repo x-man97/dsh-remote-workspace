@@ -1,6 +1,6 @@
 {
   "name": "@x-man007/dsh-remote-workspace",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Remote workspaces for DeepSeek Harness: remote DSH server, local rendering, remote plugin management and config/data sync.",
   "icon": "icon.svg",
   "type": "module",
