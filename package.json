@@ -18,7 +18,8 @@
     "icon.svg",
     "dsh.plugin.json",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "dsh": {
     "bundle": {
@@ -29,7 +30,6 @@
     }
   },
   "dependencies": {
-    "ssh2": "^1.17.0",
     "yaml": "^2.8.1"
   },
   "peerDependencies": {
@@ -52,6 +52,7 @@
     "esbuild": "^0.28.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "ssh2": "^1.17.0",
     "typescript": "^5.9.3"
   },
   "engines": {
@@ -60,7 +61,7 @@
   },
   "scripts": {
     "build": "npm run build:host && npm run build:client",
-    "build:host": "tsc -p tsconfig.host.json",
+    "build:host": "tsc -p tsconfig.host.json && node scripts/build-vendor.mjs",
     "build:client": "node scripts/build-client.mjs",
     "test": "npm run build:host && node --test",
     "prepack": "npm run build",

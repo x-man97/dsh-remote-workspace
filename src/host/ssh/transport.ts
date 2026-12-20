@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2'
-// ssh2 ships as CommonJS; default import works under NodeNext with esModuleInterop.
-import ssh2 from 'ssh2'
 
 import type { Translator } from '../i18n.js'
 import type {
@@ -17,6 +16,13 @@ import type {
   RemoteTransport,
 } from '../transport.js'
 import { expandTilde } from '../util.js'
+
+// ssh2 is bundled into lib/vendor/ssh2.cjs by scripts/build-vendor.mjs. The npm
+// package has an install script for an optional native binding, which makes pnpm
+// ask the profile owner to approve build scripts for this plugin; the bundled
+// pure-JavaScript copy needs no install-time build.
+const requireHere = createRequire(import.meta.url)
+const ssh2 = requireHere('../../vendor/ssh2.cjs') as typeof import('ssh2')
 
 const { Client } = ssh2
 
