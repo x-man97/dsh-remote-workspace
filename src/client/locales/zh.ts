@@ -75,7 +75,7 @@ export const zh = {
   'config.applyHint': '修改后下次连接生效（必要时自动重启远端运行时）。',
   'config.remoteConnection.title': '远程连接（DSH Web）',
   'config.remoteConnection.hint':
-    '让远端 DSH 绑定远端网卡地址，供其他设备通过 DSH Web 原生远程连接访问；仅明文 HTTP，不使用 TLS 或反向代理；断开并重新连接后生效。',
+    '让远端 DSH 绑定远端网卡地址，供其他设备通过 DSH Web 原生远程连接访问；仅明文 HTTP，不使用 TLS 或反向代理；保存后下一次连接生效。',
   'config.remoteConnection.enabled': '开启远程连接',
   'config.remoteConnection.wslUnsupported': '当前版本仅 SSH 主机支持开启远程连接，WSL 主机保持回环访问。',
   'config.remoteConnection.warning':

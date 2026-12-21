@@ -111,6 +111,7 @@ export interface MachineAddInput extends MachineConnectionPatch {
   nodeMirror?: string
   envVars?: Record<string, string>
   credentialMode?: CredentialMode
+  remoteConnection?: RemoteConnectionConfig
 }
 
 export interface RemoteWorkspaceInfo {

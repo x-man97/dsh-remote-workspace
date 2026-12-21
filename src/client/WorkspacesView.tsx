@@ -88,6 +88,28 @@ function remoteConnectionValueFrom(config: RemoteConnectionConfig | undefined): 
   }
 }
 
+function remoteConnectionConfigFrom(
+  value: RemoteConnectionValue,
+  enabled: boolean,
+  invalidPortMessage: string,
+): RemoteConnectionConfig {
+  if (!enabled || !value.enabled) return { enabled: false }
+  const portText = value.port.trim()
+  let port: number | undefined
+  if (portText !== '') {
+    port = Number(portText)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(invalidPortMessage)
+  }
+  const bindHost = value.bindHost.trim()
+  const publicHost = value.publicHost.trim()
+  return {
+    enabled: true,
+    ...(bindHost === '' ? {} : { bindHost }),
+    ...(publicHost === '' ? {} : { publicHost }),
+    ...(port === undefined ? {} : { port }),
+  }
+}
+
 function envVarsToRows(envVars: Record<string, string> | undefined): EnvVarRow[] {
   return Object.entries(envVars ?? {}).map(([key, value]) => ({ key, value }))
 }
@@ -278,14 +300,15 @@ function MachineOptionsFields(props: {
 }
 
 function RemoteConnectionFields(props: {
-  machine: MachineInfo
   idPrefix: string
   value: RemoteConnectionValue
   onChange: (next: RemoteConnectionValue) => void
+  supported: boolean
+  fetchAddresses: () => Promise<RemoteNetworkAddress[]>
+  autoLoad?: boolean
 }): ReactElement {
   const t = useI18n()
-  const { value, onChange, machine } = props
-  const supported = machine.source !== 'wsl'
+  const { value, onChange, supported } = props
   const [addresses, setAddresses] = useState<RemoteNetworkAddress[]>([])
   const [loading, setLoading] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -295,10 +318,7 @@ function RemoteConnectionFields(props: {
     setLoading(true)
     setError(undefined)
     try {
-      const result = await apiPost<{ addresses: RemoteNetworkAddress[] }>('/machines/remote-addresses', {
-        machineId: machine.id,
-      })
-      setAddresses(result.addresses)
+      setAddresses(await props.fetchAddresses())
       setLoaded(true)
     } catch (reason) {
       setLoaded(false)
@@ -309,9 +329,9 @@ function RemoteConnectionFields(props: {
   }
 
   useEffect(() => {
-    if (supported) void loadAddresses()
+    if (supported && props.autoLoad === true) void loadAddresses()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supported, machine.id])
+  }, [supported, props.autoLoad])
 
   const previewHost = value.publicHost.trim() || value.bindHost.trim()
   const port = value.port.trim() === '' ? DEFAULT_REMOTE_CONNECTION_PORT : Number(value.port)
@@ -453,6 +473,7 @@ function AddMachineForm(props: {
     nodeMirror?: string
     envVars?: Record<string, string>
     credentialMode: CredentialMode
+    remoteConnection: RemoteConnectionConfig
   }) => Promise<void>
   onCancel?: () => void
   onToast: (message: string) => void
@@ -471,6 +492,9 @@ function AddMachineForm(props: {
     credentialMode: DEFAULT_CREDENTIAL_MODE,
     envVars: [],
   })
+  const [remoteConnection, setRemoteConnection] = useState<RemoteConnectionValue>(() =>
+    remoteConnectionValueFrom(undefined),
+  )
   const [error, setError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const submit = async (): Promise<void> => {
@@ -480,6 +504,7 @@ function AddMachineForm(props: {
       const trimmedRegistry = options.npmRegistry.trim()
       const trimmedNodeMirror = options.nodeMirror.trim()
       const envVars = envRowsToRecord(options.envVars)
+      const remoteConnectionConfig = remoteConnectionConfigFrom(remoteConnection, true, t('config.invalidPort'))
       await props.onSubmit({
         ...(name.trim() === '' ? {} : { name: name.trim() }),
         host: host.trim(),
@@ -492,6 +517,7 @@ function AddMachineForm(props: {
         ...(trimmedNodeMirror === '' ? {} : { nodeMirror: trimmedNodeMirror }),
         ...(Object.keys(envVars).length === 0 ? {} : { envVars }),
         credentialMode: options.credentialMode,
+        remoteConnection: remoteConnectionConfig,
       })
       setName('')
       setHost('')
@@ -500,6 +526,7 @@ function AddMachineForm(props: {
       setIdentityFile('')
       setPassword('')
       setOptions({ installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: DEFAULT_CREDENTIAL_MODE, envVars: [] })
+      setRemoteConnection(remoteConnectionValueFrom(undefined))
       props.onToast(t('addMachine.added'))
       props.onCancel?.()
     } catch (reason) {
@@ -547,6 +574,22 @@ function AddMachineForm(props: {
       <details className="drw-advanced">
         <summary>{t('addMachine.advanced')}</summary>
         <MachineOptionsFields idPrefix="drw-add" value={options} onChange={setOptions} />
+        <RemoteConnectionFields
+          idPrefix="drw-add"
+          value={remoteConnection}
+          onChange={setRemoteConnection}
+          supported
+          fetchAddresses={async () => {
+            const result = await apiPost<{ addresses: RemoteNetworkAddress[] }>('/machines/remote-addresses/draft', {
+              host: host.trim(),
+              port: Number(port),
+              user: user.trim(),
+              ...(identityFile.trim() === '' ? {} : { identityFile: identityFile.trim() }),
+              ...(password === '' ? {} : { password }),
+            })
+            return result.addresses
+          }}
+        />
       </details>
       {error !== undefined && <div className="drw-errorbox" style={{ marginTop: 6 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
@@ -627,25 +670,11 @@ function ConfigDialog(props: {
       const trimmedRegistry = options.npmRegistry.trim()
       const trimmedNodeMirror = options.nodeMirror.trim()
       const envVars = envRowsToRecord(options.envVars)
-      let remoteConnectionConfig: RemoteConnectionConfig = { enabled: false }
-      if (remoteConnection.enabled && props.machine.source !== 'wsl') {
-        const portText = remoteConnection.port.trim()
-        let remotePort: number | undefined
-        if (portText !== '') {
-          remotePort = Number(portText)
-          if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
-            throw new Error(t('config.invalidPort'))
-          }
-        }
-        const bindHost = remoteConnection.bindHost.trim()
-        const publicHost = remoteConnection.publicHost.trim()
-        remoteConnectionConfig = {
-          enabled: true,
-          ...(bindHost === '' ? {} : { bindHost }),
-          ...(publicHost === '' ? {} : { publicHost }),
-          ...(remotePort === undefined ? {} : { port: remotePort }),
-        }
-      }
+      const remoteConnectionConfig = remoteConnectionConfigFrom(
+        remoteConnection,
+        props.machine.source !== 'wsl',
+        t('config.invalidPort'),
+      )
       await props.onSave(props.machine.id, {
         installNetwork: options.installNetwork,
         ...(trimmedRegistry === '' ? { npmRegistry: '' } : { npmRegistry: trimmedRegistry }),
@@ -784,10 +813,17 @@ function ConfigDialog(props: {
           )}
           <MachineOptionsFields idPrefix="drw-config" value={options} onChange={setOptions} />
           <RemoteConnectionFields
-            machine={props.machine}
             idPrefix="drw-config"
             value={remoteConnection}
             onChange={setRemoteConnection}
+            supported={props.machine.source !== 'wsl'}
+            autoLoad
+            fetchAddresses={async () => {
+              const result = await apiPost<{ addresses: RemoteNetworkAddress[] }>('/machines/remote-addresses', {
+                machineId: props.machine.id,
+              })
+              return result.addresses
+            }}
           />
           {error !== undefined && <div className="drw-errorbox">{error}</div>}
           <div className="drw-hint">{t('config.applyHint')}</div>
@@ -828,6 +864,7 @@ export function WorkspacesView(props: {
     nodeMirror?: string
     envVars?: Record<string, string>
     credentialMode: CredentialMode
+    remoteConnection: RemoteConnectionConfig
   }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
   onSetMachineHidden: (machineId: string, hidden: boolean) => Promise<void>

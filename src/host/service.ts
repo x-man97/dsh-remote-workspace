@@ -81,7 +81,7 @@ import {
   type RunInfo,
 } from './runtime/manager.js'
 import { readSshConfigHosts } from './ssh/ssh-config.js'
-import { SshTransport } from './ssh/transport.js'
+import { SshTransport, type SshTarget } from './ssh/transport.js'
 import { createLocalStore, normalizeSettings, type HostOverride, type LocalStore } from './store.js'
 import { collectDataPlan, packageDataRoots, syncDataToRemote } from './sync/data.js'
 import { readLocalPatchEntries, syncConfigToRemote } from './sync/config.js'
@@ -389,6 +389,54 @@ export class RemoteWorkspaceService {
     }
   }
 
+  /** Read interfaces for a host being added, before its configuration is persisted. */
+  async getDraftRemoteNetworkAddresses(
+    input: { host?: unknown; port?: unknown; user?: unknown; identityFile?: unknown; password?: unknown },
+    t: Translator,
+  ): Promise<RemoteNetworkAddress[]> {
+    const host = typeof input.host === 'string' ? input.host.trim() : ''
+    if (host === '' || /\s/.test(host)) throw new ServiceError('INVALID_MACHINE', t('error.invalidHost'))
+    const port = Number(input.port ?? 22)
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      throw new ServiceError('INVALID_MACHINE', t('error.invalidPort'))
+    }
+    const user = typeof input.user === 'string' ? input.user.trim() : ''
+    if (user === '' || /\s/.test(user)) throw new ServiceError('INVALID_MACHINE', t('error.invalidUser'))
+    const identityFile = typeof input.identityFile === 'string' ? input.identityFile.trim() : ''
+    const password = typeof input.password === 'string' && input.password !== '' ? input.password : undefined
+    const transport = await this.connectDraftTransport(
+      {
+        host,
+        port,
+        user,
+        ...(identityFile === '' ? {} : { identityFile }),
+        ...(password === undefined ? {} : { password }),
+      },
+      t,
+    )
+    try {
+      return await listRemoteNetworkAddressesShell(transport, t)
+    } finally {
+      transport.end()
+    }
+  }
+
+  private async connectDraftTransport(target: SshTarget, t: Translator): Promise<RemoteTransport> {
+    const knownHosts = this.store.knownHosts.load()
+    return SshTransport.connect(
+      target,
+      {
+        knownHosts,
+        t,
+        onNewHostKey: (fingerprint) => {
+          const next = this.store.knownHosts.load()
+          next[`${target.host}:${target.port}`] = fingerprint
+          this.store.knownHosts.save(next)
+        },
+      },
+    )
+  }
+
   resolveMachine(machineId: string, t: Translator): MachineInfo {
     const machine = this.listMachines().find((item) => item.id === machineId)
     if (machine === undefined) throw new ServiceError('UNKNOWN_MACHINE', t('error.unknownMachine', { id: machineId }))
@@ -438,6 +486,7 @@ export class RemoteWorkspaceService {
       nodeMirror?: string
       envVars?: Record<string, string>
       credentialMode?: CredentialMode
+      remoteConnection?: unknown
     },
     t: Translator,
   ): MachineInfo {
@@ -454,7 +503,8 @@ export class RemoteWorkspaceService {
       input.npmRegistry !== undefined ||
       input.nodeMirror !== undefined ||
       input.envVars !== undefined ||
-      input.credentialMode !== undefined
+      input.credentialMode !== undefined ||
+      input.remoteConnection !== undefined
     const nextConfig = hasConfigInput
       ? this.resolveMachineConfigPatch(
           { installNetwork: 'direct', npmRegistry: '', nodeMirror: '', envVars: {}, credentialMode: DEFAULT_CREDENTIAL_MODE },
@@ -464,6 +514,7 @@ export class RemoteWorkspaceService {
             ...(input.nodeMirror === undefined ? {} : { nodeMirror: input.nodeMirror }),
             ...(input.envVars === undefined ? {} : { envVars: input.envVars }),
             ...(input.credentialMode === undefined ? {} : { credentialMode: input.credentialMode }),
+            ...(input.remoteConnection === undefined ? {} : { remoteConnection: input.remoteConnection }),
           },
           t,
         )
@@ -489,6 +540,7 @@ export class RemoteWorkspaceService {
         ...(nextConfig.nodeMirror === '' ? {} : { nodeMirror: nextConfig.nodeMirror }),
         ...(Object.keys(nextConfig.envVars).length === 0 ? {} : { envVars: nextConfig.envVars }),
         credentialMode: nextConfig.credentialMode,
+        ...(nextConfig.remoteConnection === undefined ? {} : { remoteConnection: nextConfig.remoteConnection }),
       }
       this.store.machineConfig.save(configs)
     }

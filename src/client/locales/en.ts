@@ -77,7 +77,7 @@ export const en: Record<keyof typeof zh, string> = {
   'config.applyHint': 'Takes effect on the next connection (runtime restarts when needed).',
   'config.remoteConnection.title': 'Remote connection (DSH Web)',
   'config.remoteConnection.hint':
-    'Bind the remote DSH to a remote network interface so other devices can use DSH Web native remote connection. Plain HTTP only; no TLS or reverse proxy. Disconnect and reconnect to apply.',
+    'Bind the remote DSH to a remote network interface so other devices can use DSH Web native remote connection. Plain HTTP only; no TLS or reverse proxy. Takes effect on the next connection.',
   'config.remoteConnection.enabled': 'Enable remote connection',
   'config.remoteConnection.wslUnsupported':
     'Remote connection is currently supported only for SSH hosts; WSL hosts stay loopback-only.',

@@ -121,6 +121,7 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
             body.credentialMode === 'remote-native'
               ? { credentialMode: body.credentialMode }
               : {}),
+            ...(body.remoteConnection !== undefined ? { remoteConnection: body.remoteConnection } : {}),
           },
           t,
         ),
@@ -187,6 +188,23 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
       requestBody: 'buffered',
       fetch: handler(async (_request, body, t) => ({
         addresses: await service.getRemoteNetworkAddresses(requireString(body, 'machineId', t), t),
+      })),
+    },
+    {
+      path: `${ROUTE_PREFIX}/machines/remote-addresses/draft`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({
+        addresses: await service.getDraftRemoteNetworkAddresses(
+          {
+            ...(body.host !== undefined ? { host: body.host } : {}),
+            ...(body.port !== undefined ? { port: body.port } : {}),
+            ...(body.user !== undefined ? { user: body.user } : {}),
+            ...(body.identityFile !== undefined ? { identityFile: body.identityFile } : {}),
+            ...(body.password !== undefined ? { password: body.password } : {}),
+          },
+          t,
+        ),
       })),
     },
     {

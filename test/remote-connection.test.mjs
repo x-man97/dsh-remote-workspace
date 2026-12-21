@@ -252,6 +252,46 @@ test('setMachineConfig validates, persists and clears remote-connection settings
   }
 })
 
+test('addManualMachine accepts remote-connection settings at creation and rejects invalid values', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-remote-connection-add-'))
+  try {
+    const profileDir = join(root, 'profile')
+    const homeDir = join(root, 'home')
+    await mkdir(profileDir, { recursive: true })
+    await mkdir(homeDir, { recursive: true })
+    const service = new RemoteWorkspaceService({
+      get: (name) =>
+        name === 'profileContext' ? { dir: profileDir, home: homeDir, installAnchor: '' } : undefined,
+    })
+    const remoteConnection = { enabled: true, bindHost: '192.168.1.20', publicHost: 'dsh.lan', port: 3090 }
+    const created = service.addManualMachine(
+      { name: 'New Box', host: '10.0.0.6', port: 22, user: 'bob', remoteConnection },
+      en,
+    )
+    assert.deepEqual(created.remoteConnection, remoteConnection)
+    const stored = JSON.parse(
+      await readFile(join(profileDir, 'data', 'dsh-remote-workspace', 'machine-config.json'), 'utf8'),
+    )
+    assert.deepEqual(stored[created.id].remoteConnection, remoteConnection)
+    assert.throws(
+      () =>
+        service.addManualMachine(
+          {
+            host: '10.0.0.7',
+            port: 22,
+            user: 'bob',
+            remoteConnection: { enabled: true, bindHost: '127.0.0.1' },
+          },
+          en,
+        ),
+      /loopback/i,
+    )
+    assert.equal(service.listMachines().some((item) => item.host === '10.0.0.7'), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('reading interfaces while disconnected opens one temporary SSH transport and closes it', async () => {
   const root = await mkdtemp(join(tmpdir(), 'drw-remote-addresses-temp-ssh-'))
   try {
@@ -291,6 +331,39 @@ test('reading interfaces while disconnected opens one temporary SSH transport an
     assert.deepEqual(addresses, [{ name: 'eth0', address: '192.168.1.10' }])
     assert.equal(opened, 1)
     assert.equal(ended, 1)
+
+    let draftOpened = 0
+    let draftEnded = 0
+    let seenTarget
+    service.connectDraftTransport = async (target) => {
+      draftOpened += 1
+      seenTarget = target
+      return {
+        kind: 'ssh',
+        isClosed: false,
+        async runCommand() {
+          return {
+            code: 0,
+            stdout: '3: eth1    inet 10.0.0.8/24 brd 10.0.0.255 scope global eth1\n',
+            stderr: '',
+            timedOut: false,
+          }
+        },
+        end() {
+          draftEnded += 1
+          this.isClosed = true
+        },
+      }
+    }
+    const draft = await service.getDraftRemoteNetworkAddresses(
+      { host: '10.0.0.6', port: 22, user: 'bob', password: 'one-shot-secret' },
+      en,
+    )
+    assert.deepEqual(draft, [{ name: 'eth1', address: '10.0.0.8' }])
+    assert.equal(draftOpened, 1)
+    assert.equal(draftEnded, 1)
+    assert.equal(seenTarget.host, '10.0.0.6')
+    assert.equal(seenTarget.password, 'one-shot-secret')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
