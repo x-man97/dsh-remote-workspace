@@ -257,31 +257,31 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.saved': 'Saved ({time})',
   'settings.saveFailed': 'Save failed: {message}',
   'settings.credentials.title': 'Model Credentials',
-  'settings.credentials.source': 'Credential source',
-  'settings.credentials.remoteNative': 'Remote managed credentials',
-  'settings.credentials.localEnv': 'Local environment variable injection',
+  'settings.credentials.source': 'Credential mode',
+  'settings.credentials.remoteNative': 'Remote-hosted credentials',
+  'settings.credentials.localEnv': 'Local environment injection',
   'settings.credentials.localProxy': 'Local credential proxy (default)',
   'settings.credentials.hint.remoteNative':
-    'Use the remote\'s own model credentials.',
+    'Use the model credentials configured on the remote hosted DSH (Models in the remote window).',
   'settings.credentials.hint.localEnv':
-    'Inject local API keys and sync third-party/default models; no account sign-in.',
+    'Inject local API keys at remote launch and sync third-party/default models; DeepSeek account credentials are not supported.',
   'settings.credentials.hint.localProxy':
-    'Use local DeepSeek/third-party credentials via the local proxy; account sign-in supported; keys stay local.',
+    'Route model requests through the local proxy using a DeepSeek account, DeepSeek API key, or third-party model credentials; keys stay local.',
   'settings.credentials.warn.remoteNative':
-    'Stored on the remote; prefer a limited, rotatable dedicated key.',
+    'Stored in the remote hosted environment; prefer a limited, rotatable dedicated key.',
   'settings.credentials.warn.localEnv':
-    'Real keys enter the remote process environment; fully trusted hosts only.',
+    'Real keys enter the remote process environment; use fully trusted hosts only.',
   'settings.credentials.warn.localProxy':
-    'Remote processes can use local model quota while connected; trusted hosts only.',
+    'While connected, the remote can use your model quota through the local proxy; trusted hosts only.',
   'settings.credentials.accountNeedsProxy':
-    '{provider} account: not supported in this mode.',
+    '{provider} account credentials: not supported in this mode.',
   'settings.credentials.statusLoading': 'Checking local credential…',
-  'settings.credentials.available': '{provider}: available ({source})',
+  'settings.credentials.available': '{provider} credentials: available ({source})',
   'settings.credentials.unavailable':
-    '{provider}: local credential unavailable.',
+    '{provider} credentials: unavailable.',
   'settings.credentials.deepseekMissingWithProviders':
-    'DeepSeek credential unavailable; third-party models still apply.',
-  'settings.credentials.modelProviders': 'Third-party models: {providers}',
+    'DeepSeek credentials unavailable; third-party models can still be used.',
+  'settings.credentials.modelProviders': 'Third-party models configured: {providers}',
   'settings.sync.title': 'Plugin Sync Defaults',
   'settings.sync.config': 'Sync config by default (cordis.patch.yml plugin entries)',
   'settings.sync.data': 'Sync data by default (plugin data directories; SQLite uses consistent snapshots)',

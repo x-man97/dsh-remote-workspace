@@ -253,31 +253,31 @@ export const zh = {
   'settings.saved': '已保存（{time}）',
   'settings.saveFailed': '保存失败：{message}',
   'settings.credentials.title': '模型凭据',
-  'settings.credentials.source': '凭据来源',
-  'settings.credentials.remoteNative': '远端托管凭据',
+  'settings.credentials.source': '凭据模式',
+  'settings.credentials.remoteNative': '远端自有凭据',
   'settings.credentials.localEnv': '本地环境变量注入',
   'settings.credentials.localProxy': '本地凭据代理（默认）',
   'settings.credentials.hint.remoteNative':
-    '使用远端自己的模型凭据。',
+    '使用远端托管 DSH 自己配置的模型凭据（在远端窗口的 Models 中设置）。',
   'settings.credentials.hint.localEnv':
-    '注入本机 API Key，并同步第三方模型与默认模型；不支持账号登录。',
+    '启动远端时注入本机 API Key，并同步第三方模型与默认模型；不支持 DeepSeek 账号凭据。',
   'settings.credentials.hint.localProxy':
-    '经本机代理注入 DeepSeek/第三方模型凭据，支持账号登录，密钥不出本机。',
+    '模型请求经本机代理转发，可使用 DeepSeek 账号、DeepSeek API Key 或第三方模型凭据；密钥不出本机。',
   'settings.credentials.warn.remoteNative':
-    '凭据保存在远端，建议使用可限额、可轮换的专用 Key。',
+    '凭据保存在远端托管环境，请使用可限额、可轮换的专用 Key。',
   'settings.credentials.warn.localEnv':
-    '真实密钥会进入远端进程环境，仅用于完全信任的主机。',
+    '真实密钥会进入远端进程环境，请仅用于完全信任的主机。',
   'settings.credentials.warn.localProxy':
-    '连接期间远端可借用本机模型额度，仅用于可信主机。',
+    '连接期间远端可经本机代理使用模型额度，请仅用于可信主机。',
   'settings.credentials.accountNeedsProxy':
-    '{provider} 账号：此模式不支持。',
+    '{provider} 账号凭据：此模式不支持。',
   'settings.credentials.statusLoading': '正在检查本机凭据…',
-  'settings.credentials.available': '{provider}：可用（来源：{source}）',
+  'settings.credentials.available': '{provider} 凭据：可用（来源：{source}）',
   'settings.credentials.unavailable':
-    '{provider}：本机凭据不可用。',
+    '{provider} 凭据不可用。',
   'settings.credentials.deepseekMissingWithProviders':
-    'DeepSeek 凭据不可用；第三方模型仍生效。',
-  'settings.credentials.modelProviders': '第三方模型：{providers}',
+    'DeepSeek 凭据不可用；第三方模型仍可使用。',
+  'settings.credentials.modelProviders': '已配置第三方模型：{providers}',
   'settings.sync.title': '插件同步默认值',
   'settings.sync.config': '默认同步配置（cordis.patch.yml 插件条目）',
   'settings.sync.data': '默认同步数据（插件数据目录，SQLite 走一致快照）',
