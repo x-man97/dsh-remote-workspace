@@ -285,7 +285,11 @@ export interface UiOpenRemotePayload {
   workspace?: { id: string; title: string; path: string }
 }
 
-export interface UiEvent {
+export interface UiCloseRemotePayload {
+  machineId: string
+}
+
+export interface UiOpenRemoteEvent {
   seq: number
   type: 'open-remote'
   payload: UiOpenRemotePayload
@@ -293,6 +297,17 @@ export interface UiEvent {
   /** Events past this epoch ms are ignored by the client (stale replay after reconnect). */
   expiresAt: number
 }
+
+export interface UiCloseRemoteEvent {
+  seq: number
+  type: 'close-remote'
+  payload: UiCloseRemotePayload
+  createdAt: number
+  /** Events past this epoch ms are ignored by the client (stale replay after reconnect). */
+  expiresAt: number
+}
+
+export type UiEvent = UiOpenRemoteEvent | UiCloseRemoteEvent
 
 export interface UiEventsResponse {
   cursor: number

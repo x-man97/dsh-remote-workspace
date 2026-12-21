@@ -1,4 +1,11 @@
-import type { UiEvent, UiEventsResponse, UiOpenRemotePayload } from '../shared/types.js'
+import type {
+  UiCloseRemoteEvent,
+  UiCloseRemotePayload,
+  UiEvent,
+  UiEventsResponse,
+  UiOpenRemoteEvent,
+  UiOpenRemotePayload,
+} from '../shared/types.js'
 
 const MAX_EVENTS = 64
 const DEFAULT_TTL_MS = 120_000
@@ -14,23 +21,37 @@ export class UiEventBus {
   private readonly events: UiEvent[] = []
   private readonly waiters = new Set<() => void>()
 
-  /** Append an event; `delivered` is true when at least one long-poll subscriber was waiting. */
-  publish(payload: UiOpenRemotePayload, ttlMs = DEFAULT_TTL_MS): { event: UiEvent; delivered: boolean } {
+  /** Append an open-remote event; `delivered` is true when at least one long-poll subscriber was waiting. */
+  publish(payload: UiOpenRemotePayload, ttlMs = DEFAULT_TTL_MS): { event: UiOpenRemoteEvent; delivered: boolean } {
+    return this.push<UiOpenRemoteEvent>({ type: 'open-remote', payload }, ttlMs)
+  }
+
+  /** Append a close-remote event so the local UI drops the machine's remote tab(s) on disconnect. */
+  publishClose(
+    machineId: UiCloseRemotePayload['machineId'],
+    ttlMs = DEFAULT_TTL_MS,
+  ): { event: UiCloseRemoteEvent; delivered: boolean } {
+    return this.push<UiCloseRemoteEvent>({ type: 'close-remote', payload: { machineId } }, ttlMs)
+  }
+
+  private push<T extends UiEvent>(
+    event: Omit<T, 'seq' | 'createdAt' | 'expiresAt'>,
+    ttlMs: number,
+  ): { event: T; delivered: boolean } {
     this.prune()
     this.seq += 1
     const createdAt = Date.now()
-    const event: UiEvent = {
+    const stored = {
+      ...event,
       seq: this.seq,
-      type: 'open-remote',
-      payload,
       createdAt,
       expiresAt: createdAt + ttlMs,
-    }
-    this.events.push(event)
+    } as T
+    this.events.push(stored)
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS)
     const delivered = this.waiters.size > 0
     for (const wake of [...this.waiters]) wake()
-    return { event, delivered }
+    return { event: stored, delivered }
   }
 
   /**

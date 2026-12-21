@@ -1427,13 +1427,15 @@ export class RemoteWorkspaceService {
 
   disconnect(machineId: string): void {
     const session = this.sessions.get(machineId)
-    if (session === undefined) return
-    if (session.tunnel !== undefined) void session.tunnel.close()
-    if (session.credentialForward !== undefined) void session.credentialForward.close()
-    if (session.credentialProxy !== undefined) void session.credentialProxy.close()
-    if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
-    if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
-    this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
+    if (session !== undefined) {
+      if (session.tunnel !== undefined) void session.tunnel.close()
+      if (session.credentialForward !== undefined) void session.credentialForward.close()
+      if (session.credentialProxy !== undefined) void session.credentialProxy.close()
+      if (session.proxyTunnel !== undefined) void session.proxyTunnel.close()
+      if (session.transport !== undefined && !session.transport.isClosed) session.transport.end()
+      this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
+    }
+    this.uiEvents.publishClose(machineId)
   }
 
   stopRuntime(machineId: string, t: Translator): string {
@@ -1466,6 +1468,7 @@ export class RemoteWorkspaceService {
           if (session?.proxyTunnel !== undefined) await session.proxyTunnel.close().catch(() => undefined)
           if (!tempTransport && session?.transport !== undefined && !session.transport.isClosed) session.transport.end()
           this.sessions.set(machineId, { status: { machineId, state: 'disconnected', updatedAt: now() } })
+          this.uiEvents.publishClose(machineId)
           return { stopped }
         } finally {
           if (tempTransport) transport.end()

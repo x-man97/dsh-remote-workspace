@@ -9,6 +9,7 @@ import { SettingsSection } from './SettingsSection'
 import {
   applyPlugins,
   connectMachineInBackground,
+  disconnectMachine,
   getShellState,
   openRemote,
   setPanelTab,
@@ -67,7 +68,7 @@ export function App(): ReactElement {
 
   const onDisconnect = useCallback(
     (machineId: string) => {
-      void apiPost('/disconnect', { machineId })
+      void disconnectMachine(machineId)
         .then(() => refresh())
         .catch((error: unknown) => shellToast(messageOf(error)))
     },

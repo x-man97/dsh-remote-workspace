@@ -364,6 +364,26 @@ export async function closeRemoteTab(tabId: string): Promise<void> {
   }))
 }
 
+/** Close every overlay tab (and browser-mode link) belonging to one machine. */
+export async function closeRemoteTabsForMachine(machineId: string): Promise<void> {
+  for (const tab of state.tabs.filter((item) => item.machineId === machineId)) {
+    await closeRemoteTab(tab.id)
+  }
+  if (Object.prototype.hasOwnProperty.call(state.externalUrls, machineId)) {
+    patchWith((current) => {
+      const externalUrls = { ...current.externalUrls }
+      delete externalUrls[machineId]
+      return { externalUrls }
+    })
+  }
+}
+
+/** Close the machine's remote tab(s) only after the host confirms the tunnel has been disconnected. */
+export async function disconnectMachine(machineId: string): Promise<void> {
+  await apiPost('/disconnect', { machineId })
+  await closeRemoteTabsForMachine(machineId)
+}
+
 /** The tab's × button: close only the view; keep the tunnel/connection alive so reopening is instant. */
 export async function closeTabKeepingConnection(tabId: string): Promise<void> {
   const tab = state.tabs.find((item) => item.id === tabId)
@@ -373,17 +393,16 @@ export async function closeTabKeepingConnection(tabId: string): Promise<void> {
 }
 
 export async function disconnectTab(tab: RemoteTab): Promise<void> {
-  await closeRemoteTab(tab.id)
   try {
-    await apiPost('/disconnect', { machineId: tab.machineId })
-  } catch {
-    // disconnect is best effort
+    await disconnectMachine(tab.machineId)
+    shellToast(t('shell.tabClosed', { title: tab.title }))
+  } catch (error) {
+    shellToast(messageOf(error))
   }
-  shellToast(t('shell.tabClosed', { title: tab.title }))
 }
 
 export async function stopRuntimeForTab(tab: RemoteTab): Promise<void> {
-  await closeRemoteTab(tab.id)
+  await closeRemoteTabsForMachine(tab.machineId)
   stopMachineRuntime(tab.machineId)
 }
 
@@ -474,9 +493,12 @@ async function pumpUiEvents(): Promise<void> {
       }
       if (parsed.value.cursor > uiEventsCursor) uiEventsCursor = parsed.value.cursor
       for (const event of parsed.value.events) {
-        if (event.type !== 'open-remote') continue
         if (event.seq <= 0 || event.expiresAt <= Date.now()) continue
-        await handleOpenRemotePayload(event.payload)
+        if (event.type === 'open-remote') {
+          await handleOpenRemotePayload(event.payload)
+        } else if (event.type === 'close-remote') {
+          await closeRemoteTabsForMachine(event.payload.machineId)
+        }
       }
     } catch {
       if (uiEventsStopped) return

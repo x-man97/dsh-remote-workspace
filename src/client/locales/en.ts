@@ -293,7 +293,7 @@ export const en: Record<keyof typeof zh, string> = {
   'remoteWindow.loadFailedCode': 'Load failed (error code {code})',
   'remoteWindow.localTab': 'Local DSH',
   'remoteWindow.localTabTitle': 'Local DeepSeek Harness (local DSH page)',
-  'remoteWindow.closeTabTitle': 'Close this remote tab (disconnect tunnel, keep remote runtime)',
+  'remoteWindow.closeTabTitle': 'Close this remote tab (keep the connection and remote runtime)',
   'remoteWindow.reloadTitle': 'Reload the remote UI',
   'remoteWindow.loading': 'Loading remote UI…',
   'remoteWindow.loadingHint': 'Rendering the remote DSH through local tunnel 127.0.0.1 (separate tab and storage partition per machine)',

@@ -51,7 +51,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 
 **Local rendering & window modes**
 
-- Desktop overlay multi-tab (default on Desktop): uses `window.dshDesktop.browser` webview leases plus a persistent top tab bar — "Local DSH" is always the first tab, one remote tab per machine (separate webview/partition, switching does not reload; closing a tab only closes the view and keeps the tunnel/connection and the remote runtime alive — reopening from the host card is instant; use the Disconnect button to drop the tunnel). On Windows the tab bar shares the 40px caption strip with DSH's own caption menu / sidebar toggle and reserves room for both.
+- Desktop overlay multi-tab (default on Desktop): uses `window.dshDesktop.browser` webview leases plus a persistent top tab bar — "Local DSH" is always the first tab, one remote tab per machine (separate webview/partition, switching does not reload; closing a tab only closes the view and keeps the tunnel/connection and the remote runtime alive — reopening from the host card is instant; use the Disconnect button to drop the tunnel, which also closes that machine's overlay tab). Stopping the remote runtime closes its overlay tab too. On Windows the tab bar shares the 40px caption strip with DSH's own caption menu / sidebar toggle and reserves room for both.
 - Window mode setting: `auto` (default; overlay on Desktop when the bridge is available, otherwise a browser tab), `overlay` (in-window overlay tabs), `external-browser` (system browser window via `window.open`; subject to browser popup blocking and the shared `127.0.0.1` cookie jar across ports).
 
 **Remote Plugins page**
@@ -89,7 +89,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 
 - 13 agent tools registered when the local host composes `tools`: `remote_workspace_list/status/open/connect/disconnect/stop_runtime`, `remote_plugins_list`, `remote_plugin_plan/apply/sync/uninstall`, `remote_operation_status/cancel`. Read-only tools return structured JSON envelopes; write tools request DSH one-shot approval (same gate as `plugin_manager`, `danger-full-access` runs directly, everything else fails closed without approval) and never accept secrets.
 - `/remote-workspace` slash command (no short alias): `list`, `status`, `open`, `connect`, `disconnect`, `stop`, `plugins`, `install`, `sync`, `uninstall`, `apply`, `ops`, `cancel`, `help`. Mutation subcommands first generate a stored plan (10-minute TTL, remote fingerprint check) and return a `planId`; `/remote-workspace apply <planId>` confirms execution, with `--approve-builds` for build-script approval.
-- An `open-remote` UI event (host long-poll `GET /api/dsh-remote-workspace/ui-events`) opens/focuses the remote overlay tab or browser window; the launch token URL only travels over this authenticated local channel, never into tool/command output.
+- An `open-remote` UI event (host long-poll `GET /api/dsh-remote-workspace/ui-events`) opens/focuses the remote overlay tab or browser window; a `close-remote` event closes that machine's local remote tab when it disconnects or its remote runtime stops. The launch token URL only travels over this authenticated local channel, never into tool/command output.
 - A managed remote runtime is launched with `DSH_REMOTE_WORKSPACE_RUNTIME=1`, where the plugin disables its entire control plane.
 
 Example:
@@ -238,7 +238,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 
 **本地渲染与窗口形态**
 
-- 桌面端浮层多标签（桌面默认）：`window.dshDesktop.browser` webview 租约 + 顶部常驻标签栏——「本地 DSH」固定为第一个标签，每台机器一个远端标签（独立 webview/partition，切换不重载；关闭标签只关闭视图，保留隧道连接与远端运行时，从主机卡片重新打开即时恢复；需断开请点「断开」）。Windows 下标签栏与 DSH 自身标题条（应用/编辑菜单、侧栏折叠按钮）共用顶部 40px 并为其留位，避免重叠。
+- 桌面端浮层多标签（桌面默认）：`window.dshDesktop.browser` webview 租约 + 顶部常驻标签栏——「本地 DSH」固定为第一个标签，每台机器一个远端标签（独立 webview/partition，切换不重载；关闭标签只关闭视图，保留隧道连接与远端运行时，从主机卡片重新打开即时恢复；需断开请点「断开」，断开时也会关闭该机器的远端标签；停止远端运行时同样会关闭标签）。Windows 下标签栏与 DSH 自身标题条（应用/编辑菜单、侧栏折叠按钮）共用顶部 40px 并为其留位，避免重叠。
 - 设置页「窗口形态」：`auto`（默认；桌面端有浮层桥时用浮层，否则浏览器新标签页）、`overlay`（主窗口内浮层多标签）、`external-browser`（系统浏览器窗口，`window.open`；受浏览器弹窗拦截与同主机 `127.0.0.1` 多端口共享 Cookie 罐限制）。
 
 **远程插件页**
@@ -276,7 +276,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 
 - 本地宿主组合了 `tools` 时注册 13 个 agent 工具：`remote_workspace_list/status/open/connect/disconnect/stop_runtime`、`remote_plugins_list`、`remote_plugin_plan/apply/sync/uninstall`、`remote_operation_status/cancel`。只读工具返回结构化 JSON；写工具在审批策略允许时逐次请求 DSH 原生审批（与内置 `plugin_manager` 同级，`danger-full-access` 直接执行，其余模式审批拒绝/不可用即失败且不降级），参数不接受任何密钥。
 - `/remote-workspace` slash 命令（仅全名，不注册短别名）：`list`、`status`、`open`、`connect`、`disconnect`、`stop`、`plugins`、`install`、`sync`、`uninstall`、`apply`、`ops`、`cancel`、`help`。变更类子命令先生成并登记 Plan（10 分钟有效、远端指纹校验），返回 `planId`；再用 `/remote-workspace apply <planId>` 确认执行，`--approve-builds` 用于批准构建脚本。
-- 打开远程窗口通过宿主长轮询 `GET /api/dsh-remote-workspace/ui-events` 推送 `open-remote` 事件（桌面浮层/浏览器窗口）；带启动 token 的 URL 只走该本地鉴权通道，不进入工具/命令输出与日志。
+- 打开远程窗口通过宿主长轮询 `GET /api/dsh-remote-workspace/ui-events` 推送 `open-remote` 事件（桌面浮层/浏览器窗口），断开或停止远端运行时时推送 `close-remote` 事件关闭该机器的本地远端标签；带启动 token 的 URL 只走该本地鉴权通道，不进入工具/命令输出与日志。
 - 托管远端运行时以 `DSH_REMOTE_WORKSPACE_RUNTIME=1` 启动，该实例内的插件不注册任何控制面（routes/tools/commands）。
 
 示例：

@@ -89,6 +89,7 @@ test('danger-full-access sessions run write tools without asking for approval', 
   const fx = await setupAgent({ sandboxMode: 'danger-full-access', approval: 'rejected' })
   try {
     const { definitions } = fx.registerTools()
+    const subscription = fx.service.subscribeUiEvents(0, 2000)
     const result = await callTool(
       definitions,
       'remote_workspace_disconnect',
@@ -98,6 +99,10 @@ test('danger-full-access sessions run write tools without asking for approval', 
     assert.equal(result.ok, true)
     assert.equal(result.value.state, 'disconnected')
     assert.equal(fx.approvalCalls.length, 0)
+    const delivered = await subscription
+    assert.equal(delivered.events.length, 1)
+    assert.equal(delivered.events[0].type, 'close-remote')
+    assert.deepEqual(delivered.events[0].payload, { machineId: fx.machine.id })
   } finally {
     await fx.cleanup()
   }

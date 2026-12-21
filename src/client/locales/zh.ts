@@ -291,7 +291,7 @@ export const zh = {
   'remoteWindow.loadFailedCode': '加载失败（错误码 {code}）',
   'remoteWindow.localTab': '本地 DSH',
   'remoteWindow.localTabTitle': '本地 DeepSeek Harness（本地 DSH 页面）',
-  'remoteWindow.closeTabTitle': '关闭此远程端标签（断开隧道，保留远端运行时）',
+  'remoteWindow.closeTabTitle': '关闭此远程端标签（保留隧道连接与远端运行时）',
   'remoteWindow.reloadTitle': '重新加载远端界面',
   'remoteWindow.loading': '正在加载远端界面…',
   'remoteWindow.loadingHint': '通过本地隧道 127.0.0.1 渲染远端 DSH（每台机器独立标签与存储分区）',

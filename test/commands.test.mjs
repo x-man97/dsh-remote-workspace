@@ -106,9 +106,14 @@ test('list, status, plugins and open render readable output without tokens', asy
     assert.equal(delivered.events[0].type, 'open-remote')
     assert.equal(delivered.events[0].payload.workspace.title, 'proj')
 
+    const closeSubscription = fx.service.subscribeUiEvents(delivered.cursor, 2000)
     const disconnect = await callCommand(definitions, ' disconnect "Demo Box"')
     assert.equal(disconnect.kind, 'success')
     assert.equal(fx.service.getMachineStatus(fx.machine.id).state, 'disconnected')
+    const closed = await closeSubscription
+    assert.equal(closed.events.length, 1)
+    assert.equal(closed.events[0].type, 'close-remote')
+    assert.deepEqual(closed.events[0].payload, { machineId: fx.machine.id })
   } finally {
     await fx.cleanup()
   }

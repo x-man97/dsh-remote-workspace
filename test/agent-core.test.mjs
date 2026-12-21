@@ -120,6 +120,30 @@ test('UiEventBus replays buffered events, wakes waiters and prunes expired event
   assert.equal(abortedResult.events.length, 0)
 })
 
+test('UiEventBus publishes close-remote events so the client drops the disconnected machine tab', async () => {
+  const bus = new UiEventBus()
+  const waiting = bus.subscribe(0, 2000)
+  const { event, delivered } = bus.publishClose('m1')
+  assert.equal(delivered, true, 'an active long-poll receives the close event')
+  assert.equal(event.type, 'close-remote')
+  assert.deepEqual(event.payload, { machineId: 'm1' })
+  const woken = await waiting
+  assert.equal(woken.events.length, 1)
+  assert.equal(woken.events[0].type, 'close-remote')
+  assert.deepEqual(woken.events[0].payload, { machineId: 'm1' })
+
+  // A reconnect can publish a later open event after the buffered close event.
+  bus.publish({
+    machineId: 'm1',
+    name: 'Box',
+    url: 'http://127.0.0.1:50000/?token=secret',
+    localPort: 50000,
+    windowMode: 'overlay',
+  })
+  const replay = await bus.subscribe(0, 0)
+  assert.deepEqual(replay.events.map((item) => item.type), ['close-remote', 'open-remote'])
+})
+
 test('PlanStore assigns ids, expires records and bounds retention', () => {
   const store = new PlanStore()
   const request = { conflictPolicy: 'keepRemote', plugins: [{ name: 'demo-a', action: 'install', syncConfig: true, syncData: false }] }
