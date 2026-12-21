@@ -90,10 +90,9 @@ function remoteConnectionValueFrom(config: RemoteConnectionConfig | undefined): 
 
 function remoteConnectionConfigFrom(
   value: RemoteConnectionValue,
-  enabled: boolean,
   invalidPortMessage: string,
 ): RemoteConnectionConfig {
-  if (!enabled || !value.enabled) return { enabled: false }
+  if (!value.enabled) return { enabled: false }
   const portText = value.port.trim()
   let port: number | undefined
   if (portText !== '') {
@@ -504,7 +503,7 @@ function AddMachineForm(props: {
       const trimmedRegistry = options.npmRegistry.trim()
       const trimmedNodeMirror = options.nodeMirror.trim()
       const envVars = envRowsToRecord(options.envVars)
-      const remoteConnectionConfig = remoteConnectionConfigFrom(remoteConnection, true, t('config.invalidPort'))
+      const remoteConnectionConfig = remoteConnectionConfigFrom(remoteConnection, t('config.invalidPort'))
       await props.onSubmit({
         ...(name.trim() === '' ? {} : { name: name.trim() }),
         host: host.trim(),
@@ -672,7 +671,6 @@ function ConfigDialog(props: {
       const envVars = envRowsToRecord(options.envVars)
       const remoteConnectionConfig = remoteConnectionConfigFrom(
         remoteConnection,
-        props.machine.source !== 'wsl',
         t('config.invalidPort'),
       )
       await props.onSave(props.machine.id, {
