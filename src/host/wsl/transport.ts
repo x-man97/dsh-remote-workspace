@@ -17,6 +17,7 @@ import type {
 } from '../transport.js'
 import { shq } from '../util.js'
 import { openRelayController, RelayController, RELAY_ERROR_PREFIX, RELAY_LISTEN_PREFIX } from './mux.js'
+import { WSL_FORWARD_RELAY_SCRIPT } from './forward-relay-script.js'
 import { WSL_RELAY_SCRIPT } from './relay-script.js'
 import { decodeWslOutput } from './util.js'
 
@@ -24,6 +25,8 @@ const DEFAULT_TIMEOUT_MS = 120000
 const DEFAULT_MAX_BYTES = 1024 * 1024
 const FS_READ_MAX_BYTES = 512 * 1024 * 1024
 const RELAY_START_TIMEOUT_MS = 20000
+const FORWARD_LISTEN_PREFIX = 'DRW_FORWARD_LISTENING '
+const FORWARD_ERROR_PREFIX = 'DRW_FORWARD_ERROR '
 
 function wslEnv(): NodeJS.ProcessEnv {
   return { ...process.env, WSL_UTF8: '1' }
@@ -55,6 +58,11 @@ function wrapBase64(buffer: Buffer): string {
 interface RelayEntry {
   controller: RelayController
   child: ChildProcess
+}
+
+interface ForwardRelayEntry {
+  child: ChildProcess
+  port: number
 }
 
 class WslFs implements RemoteFs {
@@ -188,6 +196,7 @@ export class WslTransport implements RemoteTransport {
   private fsPromise: Promise<WslFs> | undefined
   private relayConfig: RelayConfig | undefined
   private readonly relays = new Map<number, RelayEntry>()
+  private readonly forwardRelays = new Map<string, ForwardRelayEntry>()
   private readonly children = new Set<ChildProcess>()
   private readonly writtenScripts = new Set<string>()
 
@@ -323,30 +332,181 @@ export class WslTransport implements RemoteTransport {
     return this.fsPromise
   }
 
-  forwardOut(_remoteHost: string, remotePort: number): Promise<RemoteChannel> {
+  private connectLoopbackPort(port: number, retryUntil?: number): Promise<RemoteChannel> {
     return new Promise((resolve, reject) => {
-      const socket = net.connect({ host: '127.0.0.1', port: remotePort })
-      let settled = false
-      const timer = setTimeout(() => {
-        if (settled) return
-        settled = true
-        socket.destroy()
-        reject(new Error(this.t('wsl.error.forwardFailed', { message: 'connect timeout' })))
-      }, 20000)
-      timer.unref?.()
-      socket.once('connect', () => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve(asChannel(socket))
-      })
-      socket.once('error', (error) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        reject(new Error(this.t('wsl.error.forwardFailed', { message: error.message })))
-      })
+      const attempt = (): void => {
+        const socket = net.connect({ host: '127.0.0.1', port })
+        let settled = false
+        const timer = setTimeout(() => {
+          if (settled) return
+          settled = true
+          socket.destroy()
+          reject(new Error(this.t('wsl.error.forwardFailed', { message: 'connect timeout' })))
+        }, 20000)
+        timer.unref?.()
+        socket.once('connect', () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve(asChannel(socket))
+        })
+        socket.once('error', (error: NodeJS.ErrnoException) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          socket.destroy()
+          if (error.code === 'ECONNREFUSED' && retryUntil !== undefined && Date.now() < retryUntil) {
+            const retry = setTimeout(attempt, 100)
+            retry.unref?.()
+            return
+          }
+          reject(new Error(this.t('wsl.error.forwardFailed', { message: error.message })))
+        })
+      }
+      attempt()
     })
+  }
+
+  private async ensureForwardRelayScript(scriptPath: string): Promise<void> {
+    if (this.writtenScripts.has(scriptPath)) return
+    await this.runChecked(`mkdir -p ${shq(posix.dirname(scriptPath))}`, { timeoutMs: 20000 })
+    const fs = await this.sftp()
+    await fs.writeFile(scriptPath, WSL_FORWARD_RELAY_SCRIPT, 0o600)
+    this.writtenScripts.add(scriptPath)
+  }
+
+  private async ensureForwardRelay(remoteHost: string, remotePort: number): Promise<number> {
+    const key = `${remoteHost}:${remotePort}`
+    const existing = this.forwardRelays.get(key)
+    if (existing !== undefined) return existing.port
+
+    let config: RelayConfig
+    let scriptPath: string
+    try {
+      config = await this.resolveRelayConfig()
+      scriptPath = posix.join(posix.dirname(config.scriptPath), 'wsl-forward-relay.cjs')
+      await this.ensureForwardRelayScript(scriptPath)
+    } catch (error) {
+      throw new Error(
+        this.t('wsl.error.relayFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+    let child: ChildProcess
+    try {
+      child = this.spawnWsl(
+        [config.nodePath, scriptPath, '--host', remoteHost, '--port', String(remotePort)],
+        { pipeStdin: false },
+      )
+    } catch (error) {
+      throw new Error(
+        this.t('wsl.error.relayFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+    this.children.add(child)
+    let bound: number
+    try {
+      bound = await new Promise<number>((resolve, reject) => {
+        let out = ''
+        let err = ''
+        let settled = false
+        const finish = (error: Error | undefined, port?: number): void => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          if (error !== undefined) {
+            try {
+              child.kill()
+            } catch {
+              // ignore
+            }
+            this.children.delete(child)
+            reject(error)
+          } else {
+            resolve(port ?? 0)
+          }
+        }
+        const timer = setTimeout(() => finish(new Error('forward relay start timed out')), RELAY_START_TIMEOUT_MS)
+        timer.unref?.()
+        child.once('error', (error) => finish(new Error(error.message)))
+        child.once('close', (code: number | null) => {
+          if (settled) return
+          const errorLine = err
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find((line) => line.includes(FORWARD_ERROR_PREFIX))
+          const detail = err.trim()
+          finish(new Error(errorLine ?? (detail !== '' ? detail : `relay exited with code ${code ?? 'unknown'}`)))
+        })
+        child.stderr?.on('data', (chunk: Buffer) => {
+          const text = decodeWslOutput(chunk)
+          if (err.length < 4096) err += text
+          const line = text.split(/\r?\n/).find((item) => item.includes(FORWARD_ERROR_PREFIX))
+          if (line !== undefined) finish(new Error(line.trim()))
+        })
+        child.stdout?.on('data', (chunk: Buffer) => {
+          out += chunk.toString('utf8')
+          if (out.length > 8192) out = out.slice(-8192)
+          for (const line of out.split(/\r?\n/)) {
+            if (!line.startsWith(FORWARD_LISTEN_PREFIX)) continue
+            const port = Number(line.slice(FORWARD_LISTEN_PREFIX.length).trim())
+            if (Number.isInteger(port) && port > 0) finish(undefined, port)
+            break
+          }
+        })
+      })
+    } catch (error) {
+      try {
+        child.kill()
+      } catch {
+        // ignore
+      }
+      this.children.delete(child)
+      throw new Error(
+        this.t('wsl.error.relayFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+    if (child.stdout !== null) {
+      child.stdout.removeAllListeners('data')
+      child.stdout.resume()
+    }
+    this.forwardRelays.set(key, { child, port: bound })
+    child.once('exit', () => {
+      this.children.delete(child)
+      const current = this.forwardRelays.get(key)
+      if (current?.child === child) this.forwardRelays.delete(key)
+    })
+    return bound
+  }
+
+  async forwardOut(remoteHost: string, remotePort: number): Promise<RemoteChannel> {
+    if (this.closed) {
+      throw new Error(this.t('wsl.error.forwardFailed', { message: 'transport closed' }))
+    }
+    if (remoteHost === '127.0.0.1' || remoteHost === 'localhost' || remoteHost === '::1') {
+      return this.connectLoopbackPort(remotePort)
+    }
+    const relayPort = await this.ensureForwardRelay(remoteHost, remotePort)
+    return this.connectLoopbackPort(relayPort, Date.now() + 5000)
+  }
+
+  /** Stop the WSL-side TCP relay once the local tunnel stops targeting this address. */
+  releaseForward(remoteHost: string, remotePort: number): void {
+    const key = `${remoteHost}:${remotePort}`
+    const entry = this.forwardRelays.get(key)
+    if (entry === undefined) return
+    this.forwardRelays.delete(key)
+    try {
+      entry.child.kill()
+    } catch {
+      // ignore
+    }
+    this.children.delete(entry.child)
   }
 
   private async resolveRelayConfig(): Promise<RelayConfig> {
@@ -498,6 +658,7 @@ export class WslTransport implements RemoteTransport {
       }
     }
     this.relays.clear()
+    this.forwardRelays.clear()
     for (const child of this.children) {
       try {
         child.kill()

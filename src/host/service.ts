@@ -371,11 +371,10 @@ export class RemoteWorkspaceService {
 
   /**
    * Non-loopback IPv4 addresses on the remote host. Reuse the connected runtime's Node when available;
-   * otherwise briefly open (or reuse) the SSH transport and read interface data with POSIX tools.
+   * otherwise briefly open (or reuse) the SSH/WSL transport and read interface data with POSIX tools.
    */
   async getRemoteNetworkAddresses(machineId: string, t: Translator): Promise<RemoteNetworkAddress[]> {
     const machine = this.resolveMachine(machineId, t)
-    if (machine.source === 'wsl') throw new ServiceError('REMOTE_CONNECTION_UNSUPPORTED', t('error.remoteConnectionWslUnsupported'))
     const session = this.sessions.get(machineId)
     if (session?.transport !== undefined && !session.transport.isClosed && session.runtime !== undefined) {
       return listRemoteNetworkAddresses(session.transport, session.runtime.nodePath, t)
@@ -1005,11 +1004,8 @@ export class RemoteWorkspaceService {
     },
     t: Translator,
   ): MachineInfo {
-    const machine = this.resolveMachine(machineId, t)
+    this.resolveMachine(machineId, t)
     const next = this.resolveMachineConfigPatch(this.machineConfigFor(machineId), input, t)
-    if (next.remoteConnection !== undefined && machine.source === 'wsl') {
-      throw new ServiceError('REMOTE_CONNECTION_UNSUPPORTED', t('error.remoteConnectionWslUnsupported'))
-    }
     const configs = this.store.machineConfig.load()
     configs[machineId] = {
       installNetwork: next.installNetwork,
@@ -1206,10 +1202,6 @@ export class RemoteWorkspaceService {
     const machineCfg = this.machineConfigFor(machineId)
     const isWsl = machine.source === 'wsl'
     const remoteConnection = effectiveRemoteConnection(machineCfg.remoteConnection)
-    if (remoteConnection !== undefined && isWsl) {
-      throw new ServiceError('REMOTE_CONNECTION_UNSUPPORTED', t('error.remoteConnectionWslUnsupported'))
-    }
-
     const session: MachineSession = {
       status: { machineId, state: 'checking', updatedAt: now() },
     }
@@ -1345,6 +1337,12 @@ export class RemoteWorkspaceService {
         log: (line) => op?.log(line),
       })
       throwIfAborted()
+      if (isWsl && remoteConnection !== undefined) {
+        transport.configureRelay?.({
+          nodePath: runtime.nodePath,
+          scriptPath: posix.join(rpaths.runDir, 'wsl-relay.cjs'),
+        })
+      }
       await ensureProfile(transport, rpaths, runtime, (line) => op?.log(line), t)
       throwIfAborted()
       if (remoteConnection !== undefined) {

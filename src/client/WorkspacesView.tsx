@@ -816,7 +816,7 @@ function ConfigDialog(props: {
             idPrefix="drw-config"
             value={remoteConnection}
             onChange={setRemoteConnection}
-            supported={props.machine.source !== 'wsl'}
+            supported
             autoLoad
             fetchAddresses={async () => {
               const result = await apiPost<{ addresses: RemoteNetworkAddress[] }>('/machines/remote-addresses', {

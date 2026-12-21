@@ -26,6 +26,7 @@ function normalizeAddresses(entries: Iterable<{ name: string; address: string }>
     const address = entry.address.trim()
     if (
       name === '' ||
+      /^lo\d*$/i.test(name) ||
       !isIPv4(address) ||
       address === '0.0.0.0' ||
       address.startsWith('127.') ||

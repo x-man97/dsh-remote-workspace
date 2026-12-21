@@ -17,6 +17,7 @@ import {
 import { buildSshStartScript, readRunInfo, startRuntime } from '../lib/host/runtime/manager.js'
 import { RemoteWorkspaceService } from '../lib/host/service.js'
 import { Tunnel } from '../lib/host/tunnel/forward.js'
+import { WSL_FORWARD_RELAY_SCRIPT } from '../lib/host/wsl/forward-relay-script.js'
 import { effectiveRemoteConnection, remoteConnectionOrigin } from '../lib/shared/remote-connection.js'
 import { FakeTransport, makePaths, makeRuntime } from './helpers.mjs'
 
@@ -103,6 +104,7 @@ test('parseRemoteNetworkAddressesText handles Linux ip -o and macOS/Linux ifconf
     parseRemoteNetworkAddressesText(
       [
         '1: lo    inet 127.0.0.1/8 scope host lo',
+        '1: lo    inet 10.255.255.254/32 scope global lo',
         '2: eth0    inet 192.168.1.10/24 brd 192.168.1.255 scope global eth0',
         '3: tailscale0    inet 100.64.0.5/32 scope global tailscale0',
         '4: eth1    inet 169.254.2.3/16 scope link eth1',
@@ -211,6 +213,25 @@ test('Tunnel forwards local connections to the configured remote bind host', asy
   } finally {
     await tunnel.close()
   }
+})
+
+test('Tunnel releases an in-distro WSL relay when the target changes or the tunnel closes', () => {
+  const released = []
+  const transport = {
+    isClosed: false,
+    releaseForward(host, port) {
+      released.push({ host, port })
+    },
+  }
+  const tunnel = new Tunnel(51515, transport, 3080, en, '192.168.1.10')
+  tunnel.setRemotePort(3081, '192.168.1.10')
+  tunnel.setRemotePort(3081, '192.168.1.10')
+  void tunnel.close()
+  assert.deepEqual(released, [
+    { host: '192.168.1.10', port: 3080 },
+    { host: '192.168.1.10', port: 3081 },
+  ])
+  assert.doesNotThrow(() => new Function(WSL_FORWARD_RELAY_SCRIPT))
 })
 
 test('setMachineConfig validates, persists and clears remote-connection settings', async () => {

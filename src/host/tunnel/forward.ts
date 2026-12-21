@@ -96,6 +96,9 @@ export class Tunnel {
 
   /** After a remote runtime restart the listener stays; new connections target the new remote port. */
   setRemotePort(port: number, host = this.remoteHost): void {
+    if (port !== this.remotePort || host !== this.remoteHost) {
+      this.transport.releaseForward?.(this.remoteHost, this.remotePort)
+    }
     this.remotePort = port
     this.remoteHost = host
     for (const socket of this.sockets) socket.destroy()
@@ -103,6 +106,7 @@ export class Tunnel {
 
   close(): Promise<void> {
     this.closed = true
+    this.transport.releaseForward?.(this.remoteHost, this.remotePort)
     for (const socket of this.sockets) socket.destroy()
     this.sockets.clear()
     const server = this.server

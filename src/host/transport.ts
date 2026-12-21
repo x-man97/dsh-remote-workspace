@@ -58,6 +58,8 @@ export interface RemoteTransport {
   runChecked(command: string, options?: ExecOptions): Promise<ExecResult>
   sftp(): Promise<RemoteFs>
   forwardOut(remoteHost: string, remotePort: number): Promise<RemoteChannel>
+  /** WSL only: stop an in-distro relay for a forward target once the local tunnel no longer uses it. */
+  releaseForward?(remoteHost: string, remotePort: number): void
   forwardIn(remoteAddress: string, remotePort: number, onConnect: (channel: RemoteChannel) => void): Promise<number>
   unforwardIn(remoteAddress: string, remotePort: number): Promise<void>
   /** WSL only: Node binary + script path used to spawn the in-distro reverse-tunnel relay. */
