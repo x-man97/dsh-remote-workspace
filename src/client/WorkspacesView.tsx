@@ -213,7 +213,7 @@ function MachineOptionsFields(props: {
               style={
                 credentialStatus !== undefined &&
                 !credentialStatus.available &&
-                (modelProviders.length === 0 || credentialStatus.accountAvailable === true)
+                modelProviders.length === 0
                   ? { color: 'var(--drw-danger)' }
                   : undefined
               }
