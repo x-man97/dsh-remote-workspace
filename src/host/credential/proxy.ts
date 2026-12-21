@@ -12,6 +12,7 @@ import {
   readLocalDefaultModel,
   readLocalModelProviders,
   type LocalModelProvider,
+  type ModelProviderDefaultBaseUrls,
 } from '../model-providers.js'
 import {
   DEEPSEEK_INFERENCE_ORIGIN,
@@ -81,6 +82,24 @@ const DROP_RESPONSE_HEADERS = new Set([
   'upgrade',
 ])
 
+type ProviderAuthHeader = 'authorization' | 'x-api-key' | 'x-goog-api-key' | 'api-key'
+
+/**
+ * Follow the credential header the remote DSH actually sent. Built-in catalog routes may omit
+ * `api` from the profile and choose each model's protocol from the installed catalog; mirroring
+ * that header keeps Bearer, Anthropic and Gemini authentication correct without re-resolving them.
+ */
+function providerAuthHeader(req: IncomingMessage, api: unknown): ProviderAuthHeader {
+  if (req.headers['x-api-key'] !== undefined) return 'x-api-key'
+  if (req.headers['x-goog-api-key'] !== undefined) return 'x-goog-api-key'
+  if (req.headers['api-key'] !== undefined) return 'api-key'
+  if (req.headers.authorization !== undefined) return 'authorization'
+  if (api === 'anthropic-messages') return 'x-api-key'
+  if (api === 'google-generative-ai') return 'x-goog-api-key'
+  if (typeof api === 'string' && api.startsWith('azure-')) return 'api-key'
+  return 'authorization'
+}
+
 /**
  * Local credential proxy: receives the remote DSH's model requests through the SSH reverse
  * tunnel (path prefix `/deepseek`), replaces the remote placeholder credential with the local
@@ -92,6 +111,7 @@ export class LocalCredentialProxy {
   private readonly sockets = new Set<Duplex>()
   private readonly dshVersion: string | undefined
   private readonly inferenceOrigin: string
+  private readonly providerDefaultBaseUrls: ModelProviderDefaultBaseUrls
   port = 0
   hits = 0
   lastPath = ''
@@ -102,10 +122,15 @@ export class LocalCredentialProxy {
     private readonly localHome: string,
     private readonly t: Translator,
     private readonly profileDir?: string,
-    options: { dshVersion?: string; inferenceOrigin?: string } = {},
+    options: {
+      dshVersion?: string
+      inferenceOrigin?: string
+      providerDefaultBaseUrls?: ModelProviderDefaultBaseUrls
+    } = {},
   ) {
     this.dshVersion = options.dshVersion
     this.inferenceOrigin = options.inferenceOrigin ?? DEEPSEEK_INFERENCE_ORIGIN
+    this.providerDefaultBaseUrls = options.providerDefaultBaseUrls ?? {}
   }
 
   start(): Promise<void> {
@@ -226,7 +251,7 @@ export class LocalCredentialProxy {
       this.fail(res, 404, this.t('credentialProxy.error.unknownProvider', { provider: providerId }))
       return
     }
-    const base = modelProviderBaseUrl(provider.config)
+    const base = modelProviderBaseUrl(provider.config, this.providerDefaultBaseUrls[providerId])
     if (base === undefined) {
       this.fail(
         res,
@@ -250,10 +275,9 @@ export class LocalCredentialProxy {
         this.fail(res, 502, this.t('credentialProxy.error.noProviderCredential', { provider: providerId, ref }))
         return
       }
-      const api = typeof provider.config.api === 'string' ? provider.config.api : ''
-      if (api === 'anthropic-messages') authHeaders['x-api-key'] = resolved.value
-      else if (api === 'google-generative-ai') authHeaders['x-goog-api-key'] = resolved.value
-      else authHeaders.authorization = `Bearer ${resolved.value}`
+      const header = providerAuthHeader(req, provider.config.api)
+      if (header === 'authorization') authHeaders.authorization = `Bearer ${resolved.value}`
+      else authHeaders[header] = resolved.value
     }
     this.lastPath = `${providerId}${suffix}`
     this.forward(req, res, target, authHeaders)

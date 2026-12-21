@@ -329,3 +329,42 @@ test(
     }
   },
 )
+
+test('service reads fixed provider endpoints from the live DSH catalog for local-proxy mode', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-catalog-defaults-'))
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    const providerId = 'qwen-token-plan-individual-cn'
+    const defaultBaseURL = 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'
+    const ctx = {
+      get: (name) => {
+        if (name === 'profileContext') {
+          return { dir: join(root, 'profile'), home: join(root, 'home'), installAnchor: '' }
+        }
+        if (name === 'llm') {
+          return {
+            listConfigurableProviders: () => [
+              { provider: providerId, defaultBaseURL },
+              { provider: 'custom-without-fixed-endpoint', defaultBaseURL: '' },
+            ],
+          }
+        }
+        return undefined
+      },
+    }
+    const service = new RemoteWorkspaceService(ctx)
+    const defaults = service.localModelProviderDefaults()
+    assert.deepEqual(defaults, { [providerId]: defaultBaseURL })
+
+    const providers = [
+      { id: providerId, config: { apiKeyEnv: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY' } },
+      { id: 'custom-without-fixed-endpoint', config: { apiKeyEnv: 'CUSTOM_KEY' } },
+    ]
+    const env = service.modelProviderEnv('local-proxy', 'machine-1', providers, defaults)
+    assert.deepEqual(Object.keys(env), ['QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY'])
+    assert.match(env.QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY, /^drw-placeholder-[0-9a-f]{24}$/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

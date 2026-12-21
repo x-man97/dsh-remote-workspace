@@ -15,6 +15,8 @@ import { LocalCredentialProxy } from '../lib/host/credential/proxy.js'
 import { createTranslator } from '../lib/host/i18n.js'
 import {
   localEnvProviderEnv,
+  modelProviderBaseUrl,
+  modelProviderDefaultBaseUrls,
   proxyProviderEnv,
   readLocalDefaultModel,
   readLocalModelProviders,
@@ -108,6 +110,40 @@ test('readLocalModelProviders tolerates missing or broken patch files', async ()
   }
 })
 
+test('built-in provider defaults supply fixed endpoints without overriding an explicit baseURL', () => {
+  const defaults = modelProviderDefaultBaseUrls([
+    {
+      provider: 'qwen-token-plan-individual-cn',
+      displayName: 'Qwen Token Plan Individual CN',
+      defaultBaseURL: 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/',
+    },
+    { provider: 'azure', defaultBaseURL: '' },
+    { provider: 'no-endpoint' },
+    { provider: 'bad-endpoint', defaultBaseURL: 'ftp://example.com/v1' },
+    { provider: '', defaultBaseURL: 'https://empty-id.example/v1' },
+    null,
+  ])
+  assert.deepEqual(defaults, {
+    'qwen-token-plan-individual-cn': 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
+  })
+  assert.equal(
+    modelProviderBaseUrl({}, defaults['qwen-token-plan-individual-cn']),
+    'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
+  )
+  assert.equal(
+    modelProviderBaseUrl(
+      { baseURL: 'https://gateway.example/v1/' },
+      defaults['qwen-token-plan-individual-cn'],
+    ),
+    'https://gateway.example/v1',
+  )
+  // An explicitly declared but invalid URL must surface as unproxyable rather than silently
+  // redirecting to the catalog endpoint. Leave an empty field to opt into the fixed default.
+  assert.equal(modelProviderBaseUrl({ baseURL: 'not a url' }, 'https://catalog.example/v1'), undefined)
+  assert.equal(modelProviderBaseUrl({ baseURL: '' }, 'https://catalog.example/v1'), 'https://catalog.example/v1')
+  assert.equal(modelProviderBaseUrl({}, 'not a url'), undefined)
+})
+
 test('provider environment helpers resolve local credentials, placeholders and skip unproxyable providers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'drw-providers-env-'))
   const envKey = 'DRW_TEST_THIRD_PARTY_ENV_KEY'
@@ -120,6 +156,7 @@ test('provider environment helpers resolve local credentials, placeholders and s
       `version: 1
 refs:
   GW_FILE_KEY: sk-file
+  GW_BUILTIN_KEY: sk-builtin
   ${shadowedKey}: sk-file-wins
 `,
     )
@@ -151,19 +188,24 @@ refs:
       { id: 'gw-env', config: { api: 'openai-completions', baseURL: 'https://env.example/v1', apiKeyEnv: envKey } },
       { id: 'gw-dotenv', config: { api: 'openai-completions', baseURL: 'https://dot.example/v1', apiKeyEnv: 'GW_DOTENV_KEY' } },
       { id: 'gw-shadow', config: { api: 'openai-completions', baseURL: 'https://shadow.example/v1', apiKeyEnv: shadowedKey } },
+      { id: 'gw-builtin', config: { apiKeyEnv: 'GW_BUILTIN_KEY' } },
       { id: 'gw-nobase', config: { apiKeyEnv: 'GW_FILE_KEY' } },
       { id: 'gw-nokey', config: { api: 'openai-completions', baseURL: 'https://nokey.example/v1' } },
     ]
     const localEnv = localEnvProviderEnv(providers, localHome)
     assert.deepEqual(localEnv, {
       GW_FILE_KEY: 'sk-file',
+      GW_BUILTIN_KEY: 'sk-builtin',
       [envKey]: 'sk-env',
       GW_DOTENV_KEY: 'sk-dotenv',
       [shadowedKey]: 'sk-file-wins',
     })
-    const proxyEnv = proxyProviderEnv(providers, 'drw-placeholder-xyz')
+    const proxyEnv = proxyProviderEnv(providers, 'drw-placeholder-xyz', {
+      'gw-builtin': 'https://builtin.example/v1',
+    })
     assert.deepEqual(proxyEnv, {
       GW_FILE_KEY: 'drw-placeholder-xyz',
+      GW_BUILTIN_KEY: 'drw-placeholder-xyz',
       [envKey]: 'drw-placeholder-xyz',
       GW_DOTENV_KEY: 'drw-placeholder-xyz',
       [shadowedKey]: 'drw-placeholder-xyz',
@@ -333,6 +375,59 @@ test('syncRemoteModelProviders injects, proxies, is idempotent and restores remo
   assert.equal(restored[1].config.providers.gw.apiKeyEnv, 'REMOTE_GW_KEY')
   assert.equal(restored[1].config.providers['remote-only'].baseURL, 'https://remote-only.example/v1')
   assert.equal(transport.files.has(statePath), false)
+})
+
+test('syncRemoteModelProviders proxies built-in catalog routes whose baseURL comes from the catalog default', async () => {
+  const paths = makePaths('/remote/root')
+  const patchPath = '/remote/root/home/profiles/remote/cordis.patch.yml'
+  const statePath = '/remote/root/run/model-providers.json'
+  const transport = new FakeTransport('ssh')
+  const providerId = 'qwen-token-plan-individual-cn'
+  const provider = {
+    id: providerId,
+    config: {
+      apiKeyEnv: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+      models: [{ id: 'deepseek-v4.1-flash-1214', input: ['text', 'image'] }],
+    },
+  }
+  const providerDefaultBaseUrls = {
+    [providerId]: 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
+  }
+  const logs = []
+  let result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'local-proxy',
+    providers: [provider],
+    proxyOrigin: 'http://127.0.0.1:40000',
+    providerDefaultBaseUrls,
+    log: (line) => logs.push(line),
+    t: en,
+  })
+  assert.equal(result.changed, true)
+  assert.deepEqual(result.proxied, [providerId])
+  assert.deepEqual(result.skipped, [])
+  assert.deepEqual(result.injected, [])
+  const row = parseYaml(transport.files.get(patchPath))
+  assert.equal(
+    row[0].config.providers[providerId].baseURL,
+    `http://127.0.0.1:40000/providers/${providerId}`,
+  )
+  assert.equal(Object.hasOwn(row[0].config.providers[providerId], 'api'), false)
+  assert.deepEqual(row[0].config.providers[providerId].models, provider.config.models)
+  assert.match(logs.join('\n'), /exposed to the remote through the local credential proxy/)
+  assert.doesNotMatch(logs.join('\n'), /without baseURL/)
+  assert.deepEqual(JSON.parse(transport.files.get(statePath)), { injected: { [providerId]: null } })
+
+  const writesBefore = transport.writes.length
+  result = await syncRemoteModelProviders(transport, paths, {
+    mode: 'local-proxy',
+    providers: [provider],
+    proxyOrigin: 'http://127.0.0.1:40000',
+    providerDefaultBaseUrls,
+    log: () => {},
+    t: en,
+  })
+  assert.equal(result.changed, false)
+  assert.equal(transport.writes.length, writesBefore)
 })
 
 test('readLocalDefaultModel prefers the home deployment row and tolerates missing files', async () => {
@@ -724,6 +819,18 @@ test('LocalCredentialProxy forwards third-party providers with protocol-specific
         apiKeyEnv: GW_MISSING_KEY
         models:
           - id: m5
+      gw-default-openai:
+        apiKeyEnv: GW_OPENAI_KEY
+        models:
+          - id: builtin-openai
+      gw-default-anthropic:
+        apiKeyEnv: GW_OPENAI_KEY
+        models:
+          - id: builtin-anthropic
+      gw-default-gemini:
+        apiKeyEnv: GW_OPENAI_KEY
+        models:
+          - id: builtin-gemini
 `,
     )
     await writeFile(
@@ -741,7 +848,13 @@ DEEPSEEK_BASE_URL=${upstreamBase}/anthropic
 `,
     )
     process.env[envRef] = 'sk-anthropic-env'
-    proxy = new LocalCredentialProxy(localHome, en, profileDir)
+    proxy = new LocalCredentialProxy(localHome, en, profileDir, {
+      providerDefaultBaseUrls: {
+        'gw-default-openai': `${upstreamBase}/builtin-openai`,
+        'gw-default-anthropic': `${upstreamBase}/builtin-anthropic`,
+        'gw-default-gemini': `${upstreamBase}/builtin-gemini`,
+      },
+    })
     await proxy.start()
     const port = proxy.port
 
@@ -779,6 +892,40 @@ DEEPSEEK_BASE_URL=${upstreamBase}/anthropic
     last = seen.at(-1)
     assert.equal(last.url, '/v1beta/models/gemini-pro:generateContent')
     assert.equal(last.headers['x-goog-api-key'], 'sk-gemini-dotenv')
+
+    // Built-in catalog routes declare neither baseURL nor api in the profile. The proxy uses
+    // the catalog's fixed endpoint and follows the credential header the remote DSH sent.
+    response = await httpJsonRequest(port, '/providers/gw-default-openai/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer drw-placeholder', 'content-type': 'application/json' },
+      body: '{"b":2}',
+    })
+    assert.equal(response.status, 200)
+    last = seen.at(-1)
+    assert.equal(last.url, '/builtin-openai/chat/completions')
+    assert.equal(last.headers.authorization, 'Bearer sk-openai-real')
+    assert.equal(last.body, '{"b":2}')
+
+    response = await httpJsonRequest(port, '/providers/gw-default-anthropic/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': 'drw-placeholder', 'anthropic-version': '2023-06-01' },
+    })
+    assert.equal(response.status, 200)
+    last = seen.at(-1)
+    assert.equal(last.url, '/builtin-anthropic/v1/messages')
+    assert.equal(last.headers['x-api-key'], 'sk-openai-real')
+    assert.equal(last.headers.authorization, undefined)
+    assert.equal(last.headers['anthropic-version'], '2023-06-01')
+
+    response = await httpJsonRequest(port, '/providers/gw-default-gemini/models/gemini-pro:generateContent', {
+      method: 'POST',
+      headers: { 'x-goog-api-key': 'drw-placeholder' },
+    })
+    assert.equal(response.status, 200)
+    last = seen.at(-1)
+    assert.equal(last.url, '/builtin-gemini/models/gemini-pro:generateContent')
+    assert.equal(last.headers['x-goog-api-key'], 'sk-openai-real')
+    assert.equal(last.headers.authorization, undefined)
 
     // Provider without apiKeyEnv: no key injected; remote placeholder auth headers are stripped
     response = await httpJsonRequest(port, '/providers/gw-plain/models', {

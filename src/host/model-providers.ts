@@ -20,6 +20,9 @@ export interface LocalModelProvider {
   config: Record<string, unknown>
 }
 
+/** Fixed endpoints shipped by the local DSH's installed provider catalog, keyed by route id. */
+export type ModelProviderDefaultBaseUrls = Readonly<Record<string, string>>
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -129,8 +132,7 @@ export function readLocalDefaultModel(profilePatchPath: string, homePatchPath?: 
   return collected.value
 }
 
-export function modelProviderBaseUrl(config: Record<string, unknown>): string | undefined {
-  const raw = config.baseURL
+function normalizeModelProviderBaseUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const trimmed = raw.trim()
   if (trimmed === '') return undefined
@@ -143,13 +145,48 @@ export function modelProviderBaseUrl(config: Record<string, unknown>): string | 
   }
 }
 
+/**
+ * Read the fixed default endpoints from the local DSH's `llm.listConfigurableProviders()` directory.
+ * Built-in routes such as `qwen-token-plan-individual-cn` omit `baseURL` from `cordis.patch.yml`
+ * because DSH resolves the endpoint from its installed catalog; the proxy must use the same default.
+ */
+export function modelProviderDefaultBaseUrls(entries: unknown): ModelProviderDefaultBaseUrls {
+  if (!Array.isArray(entries)) return {}
+  const result: Record<string, string> = {}
+  for (const entry of entries) {
+    if (!isRecord(entry) || typeof entry.provider !== 'string' || entry.provider === '') continue
+    const baseURL = normalizeModelProviderBaseUrl(entry.defaultBaseURL)
+    if (baseURL !== undefined) result[entry.provider] = baseURL
+  }
+  return result
+}
+
+/**
+ * Effective endpoint for a local third-party provider: the explicit profile value wins; otherwise
+ * fall back to the endpoint of the installed catalog route the local DSH itself uses.
+ */
+export function modelProviderBaseUrl(
+  config: Record<string, unknown>,
+  defaultBaseURL?: string,
+): string | undefined {
+  const raw = config.baseURL
+  if (raw !== undefined) {
+    if (typeof raw !== 'string') return undefined
+    if (raw.trim() !== '') return normalizeModelProviderBaseUrl(raw)
+  }
+  return normalizeModelProviderBaseUrl(defaultBaseURL)
+}
+
 export function modelProviderApiKeyRef(provider: LocalModelProvider): string | undefined {
   const ref = provider.config.apiKeyEnv
   return typeof ref === 'string' && ref.trim() !== '' ? ref.trim() : undefined
 }
 
-export function isProxyableModelProvider(provider: LocalModelProvider): boolean {
-  return modelProviderBaseUrl(provider.config) !== undefined
+export function isProxyableModelProvider(
+  provider: LocalModelProvider,
+  defaultBaseURLs?: ModelProviderDefaultBaseUrls,
+): boolean {
+  return modelProviderBaseUrl(provider.config, defaultBaseURLs?.[provider.id]) !== undefined
 }
 
 export function providerProxyBaseUrl(proxyOrigin: string, providerId: string): string {
@@ -169,10 +206,14 @@ export function localEnvProviderEnv(providers: LocalModelProvider[], localHome: 
 }
 
 /** Placeholder keys injected into the remote process environment in local-proxy mode. */
-export function proxyProviderEnv(providers: LocalModelProvider[], placeholderToken: string): Record<string, string> {
+export function proxyProviderEnv(
+  providers: LocalModelProvider[],
+  placeholderToken: string,
+  defaultBaseURLs?: ModelProviderDefaultBaseUrls,
+): Record<string, string> {
   const env: Record<string, string> = {}
   for (const provider of providers) {
-    if (!isProxyableModelProvider(provider)) continue
+    if (!isProxyableModelProvider(provider, defaultBaseURLs)) continue
     const ref = modelProviderApiKeyRef(provider)
     if (ref !== undefined) env[ref] = placeholderToken
   }
@@ -183,9 +224,15 @@ export function remoteProviderConfig(
   provider: LocalModelProvider,
   mode: 'local-env' | 'local-proxy',
   proxyOrigin?: string,
+  defaultBaseURL?: string,
 ): Record<string, unknown> | undefined {
   if (mode === 'local-env') return provider.config
-  if (proxyOrigin === undefined || !isProxyableModelProvider(provider)) return undefined
+  if (
+    proxyOrigin === undefined ||
+    modelProviderBaseUrl(provider.config, defaultBaseURL) === undefined
+  ) {
+    return undefined
+  }
   return { ...provider.config, baseURL: providerProxyBaseUrl(proxyOrigin, provider.id) }
 }
 
@@ -196,6 +243,8 @@ export interface ModelProviderSyncOptions {
   defaultModel?: LocalDefaultModel
   /** Local proxy origin (`http://127.0.0.1:<remotePort>`) used to rewrite provider baseURLs in local-proxy mode. */
   proxyOrigin?: string
+  /** Fixed built-in endpoints resolved by the local DSH's installed provider catalog. */
+  providerDefaultBaseUrls?: ModelProviderDefaultBaseUrls
   log: (line: string) => void
   t: Translator
 }
@@ -290,7 +339,12 @@ export async function syncRemoteModelProviders(
     }
   } else if (options.mode === 'local-proxy') {
     for (const provider of options.providers) {
-      const config = remoteProviderConfig(provider, 'local-proxy', options.proxyOrigin)
+      const config = remoteProviderConfig(
+        provider,
+        'local-proxy',
+        options.proxyOrigin,
+        options.providerDefaultBaseUrls?.[provider.id],
+      )
       if (config === undefined) {
         skipped.push(provider.id)
         continue
