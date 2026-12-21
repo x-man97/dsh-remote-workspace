@@ -75,6 +75,31 @@ export const en: Record<keyof typeof zh, string> = {
   'config.invalidPort': 'Port must be between 1 and 65535',
   'config.network': 'Network',
   'config.applyHint': 'Takes effect on the next connection (runtime restarts when needed).',
+  'config.remoteConnection.title': 'Remote connection (DSH Web)',
+  'config.remoteConnection.hint':
+    'Bind the remote DSH to a remote network interface so other devices can use DSH Web native remote connection. Plain HTTP only; no TLS or reverse proxy. Disconnect and reconnect to apply.',
+  'config.remoteConnection.enabled': 'Enable remote connection',
+  'config.remoteConnection.wslUnsupported':
+    'Remote connection is currently supported only for SSH hosts; WSL hosts stay loopback-only.',
+  'config.remoteConnection.warning':
+    'This exposes the remote DSH (including tool execution) over plain HTTP on the selected interface. Use only on a trusted LAN or Tailscale.',
+  'config.remoteConnection.bindHost': 'Remote bind address',
+  'config.remoteConnection.bindHostPlaceholder': 'Choose a remote IPv4 interface address',
+  'config.remoteConnection.bindHostHint':
+    'Non-loopback IPv4 addresses from the remote host; the local tab still connects through the SSH tunnel.',
+  'config.remoteConnection.addressesLoading': 'Reading remote network interfaces…',
+  'config.remoteConnection.addressesEmpty':
+    'No interface addresses yet: make sure SSH is reachable and click "Read interfaces" again, or enter an IPv4 address manually.',
+  'config.remoteConnection.refreshAddresses': 'Read interfaces',
+  'config.remoteConnection.currentAddress': 'Current value ({address})',
+  'config.remoteConnection.publicHost': 'Public address (optional)',
+  'config.remoteConnection.publicHostPlaceholder': 'Blank uses the bind address; hostname or IP allowed',
+  'config.remoteConnection.publicHostHint':
+    'Enter a hostname or IPv4 only, without http://, a port, or a path. If it differs from the bind address it becomes the DSH public URL and trusted host.',
+  'config.remoteConnection.port': 'Public port (optional)',
+  'config.remoteConnection.portPlaceholder': 'Blank defaults to 3080',
+  'config.remoteConnection.portHint': 'Used for the remote DSH listener and QR/login URL; blank defaults to 3080.',
+  'config.remoteConnection.preview': 'Other devices can open: {url}',
   'network.mode': 'Network mode',
   'network.direct': 'Direct on remote (default)',
   'network.tunnel': 'Tunnel to local network',
@@ -113,6 +138,7 @@ export const en: Record<keyof typeof zh, string> = {
   'machine.show': 'Show',
   'machine.hiddenBadge': 'Hidden',
   'machine.tabOpen': 'Remote tab open',
+  'machine.remoteConnection': 'Remote connection: {url}',
   'machine.localToRemote': 'local 127.0.0.1:{local} → remote {remote}',
   'machine.identityFile': 'key {file}',
   'machine.npmNetwork': 'npm network: {mode}',

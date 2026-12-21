@@ -175,10 +175,19 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
             ...(body.nodeMirror !== undefined ? { nodeMirror: body.nodeMirror } : {}),
             ...(body.envVars !== undefined ? { envVars: body.envVars } : {}),
             ...(body.credentialMode !== undefined ? { credentialMode: body.credentialMode } : {}),
+            ...(body.remoteConnection !== undefined ? { remoteConnection: body.remoteConnection } : {}),
           },
           t,
         ),
       ),
+    },
+    {
+      path: `${ROUTE_PREFIX}/machines/remote-addresses`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => ({
+        addresses: await service.getRemoteNetworkAddresses(requireString(body, 'machineId', t), t),
+      })),
     },
     {
       path: `${ROUTE_PREFIX}/workspaces/remote`,

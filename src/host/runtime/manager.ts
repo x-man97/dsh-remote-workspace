@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { posix, join } from 'node:path'
 
-import type { CredentialMode, Settings } from '../../shared/types.js'
+import type { CredentialMode, RemoteConnectionTarget, Settings } from '../../shared/types.js'
 import { REMOTE_NODE_VERSION } from '../../shared/types.js'
 import type { Translator } from '../i18n.js'
 import type { RemoteTransport } from '../transport.js'
@@ -483,6 +483,8 @@ export interface RunInfo {
   credentialPlaceholderToken?: string
   /** Unique pidfile used by the detached WSL launcher (removed once the PID was read). */
   pidFile?: string
+  /** Non-loopback remote listener target when DSH Web remote connection is enabled. */
+  remoteConnection?: RemoteConnectionTarget
 }
 
 export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths): Promise<RunInfo | undefined> {
@@ -508,6 +510,24 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
       )
       if (entries.length > 0) envVars = Object.fromEntries(entries)
     }
+    let remoteConnection: RemoteConnectionTarget | undefined
+    if (
+      parsed.remoteConnection !== null &&
+      typeof parsed.remoteConnection === 'object' &&
+      !Array.isArray(parsed.remoteConnection)
+    ) {
+      const candidate = parsed.remoteConnection as unknown as Record<string, unknown>
+      const bindHost = typeof candidate.bindHost === 'string' ? candidate.bindHost.trim() : ''
+      const port = candidate.port
+      const publicHost = typeof candidate.publicHost === 'string' ? candidate.publicHost.trim() : ''
+      if (bindHost !== '' && typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535) {
+        remoteConnection = {
+          bindHost,
+          port,
+          ...(publicHost === '' || publicHost === bindHost ? {} : { publicHost }),
+        }
+      }
+    }
     return {
       pid: parsed.pid,
       version: typeof parsed.version === 'string' ? parsed.version : '',
@@ -529,6 +549,7 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
         ? { credentialPlaceholderToken: parsed.credentialPlaceholderToken }
         : {}),
       ...(typeof parsed.pidFile === 'string' && parsed.pidFile !== '' ? { pidFile: parsed.pidFile } : {}),
+      ...(remoteConnection === undefined ? {} : { remoteConnection }),
     }
   } catch {
     return undefined
@@ -570,6 +591,7 @@ export interface StartScriptSpec {
   rt: RemoteRuntime
   localPort: number
   extraEnv: Record<string, string>
+  remoteConnection?: RemoteConnectionTarget
 }
 
 export interface WslStartScriptSpec extends StartScriptSpec {
@@ -581,11 +603,23 @@ function dshStartCommand(spec: StartScriptSpec): string {
   const extra = Object.entries(spec.extraEnv)
     .map(([key, value]) => `${key}=${shq(value)}`)
     .join(' ')
+  const host = spec.remoteConnection?.bindHost ?? '127.0.0.1'
+  const port = spec.remoteConnection?.port ?? 0
+  const trustedHosts = [`127.0.0.1:${localPort}`]
+  if (spec.remoteConnection?.publicHost !== undefined) {
+    trustedHosts.push(`${spec.remoteConnection.publicHost}:${port}`)
+  }
+  const remoteArgs =
+    `--host ${host} --port ${port} --no-open` +
+    (spec.remoteConnection?.publicHost === undefined
+      ? ''
+      : ` --public-url ${shq(`http://${spec.remoteConnection.publicHost}:${port}`)}`) +
+    ` --trusted-host ${trustedHosts.join(' ')}`
   return (
     `env DSH_HOME=${shq(paths.homeDir)} DSH_AGENTS_HOME=${shq(paths.agentsDir)}` +
     (extra === '' ? '' : ` ${extra}`) +
     ` ${shq(rt.nodePath)} ${shq(rt.dshBin)} --profile ${shq(paths.profileName)} ` +
-    `--host 127.0.0.1 --port 0 --no-open --trusted-host 127.0.0.1:${localPort}`
+    remoteArgs
   )
 }
 
@@ -690,6 +724,8 @@ export async function startRuntime(
     npmRegistry?: string
     envVars?: Record<string, string>
     credentialMode?: CredentialMode
+    /** Non-loopback DSH Web listener target when remote connection is enabled. */
+    remoteConnection?: RemoteConnectionTarget
     credentialProxyPort?: number
     credentialPlaceholderToken?: string
     /** Aborting the wait stops polling and kills the launched runtime process. */
@@ -707,10 +743,11 @@ export async function startRuntime(
   const pollIntervalMs = options.pollIntervalMs ?? 1200
   const pidFile =
     transport.kind === 'wsl' ? posix.join(paths.runDir, `runtime-${randomUUID()}.pid`) : undefined
+  const remoteTarget = options.remoteConnection === undefined ? {} : { remoteConnection: options.remoteConnection }
   const script =
     pidFile === undefined
-      ? buildSshStartScript({ paths, rt, localPort, extraEnv })
-      : buildWslStartScript({ paths, rt, localPort, extraEnv, pidFile })
+      ? buildSshStartScript({ paths, rt, localPort, extraEnv, ...remoteTarget })
+      : buildWslStartScript({ paths, rt, localPort, extraEnv, pidFile, ...remoteTarget })
   const started = await transport.runCommand(script, { timeoutMs: 30000 })
   const launched = parseLaunchOutput(started.stdout)
   const pid = launched.pid
@@ -773,7 +810,7 @@ export async function startRuntime(
     } catch {
       throw new Error(t('runtime.error.badUrl', { url }))
     }
-    const remotePort = Number(parsedUrl.port)
+    const remotePort = parsedUrl.port === '' ? (parsedUrl.protocol === 'https:' ? 443 : 80) : Number(parsedUrl.port)
     const token = parsedUrl.searchParams.get('token') ?? ''
     if (!Number.isInteger(remotePort) || remotePort <= 0 || token === '') {
       throw new Error(t('runtime.error.urlMissingPortOrToken', { url: url.replace(/token=[^&]+/, 'token=***') }))
@@ -797,6 +834,7 @@ export async function startRuntime(
       ...(options.credentialPlaceholderToken !== undefined && options.credentialPlaceholderToken !== ''
         ? { credentialPlaceholderToken: options.credentialPlaceholderToken }
         : {}),
+      ...(options.remoteConnection === undefined ? {} : { remoteConnection: options.remoteConnection }),
     }
     const serialized = JSON.stringify(info)
     await sftp.writeFile(paths.runFile, `${serialized}\n`, 0o600)

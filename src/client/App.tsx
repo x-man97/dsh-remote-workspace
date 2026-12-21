@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 
-import type { CredentialMode, MachineConnectionPatch, MachineStateView } from '../shared/types'
+import type { CredentialMode, MachineConnectionPatch, MachineStateView, RemoteConnectionConfig } from '../shared/types'
 import { apiGet, apiPost } from './api'
 import { useI18n } from './i18n'
 import { LogsView } from './LogsView'
@@ -101,6 +101,7 @@ export function App(): ReactElement {
         nodeMirror?: string
         envVars?: Record<string, string>
         credentialMode: CredentialMode
+        remoteConnection: RemoteConnectionConfig
         connection?: MachineConnectionPatch
       },
     ) => {
@@ -111,6 +112,7 @@ export function App(): ReactElement {
         ...(patch.nodeMirror === undefined ? {} : { nodeMirror: patch.nodeMirror }),
         ...(patch.envVars === undefined ? {} : { envVars: patch.envVars }),
         credentialMode: patch.credentialMode,
+        remoteConnection: patch.remoteConnection,
       })
       if (patch.connection !== undefined) {
         await apiPost('/machines/connection', { machineId, ...patch.connection })

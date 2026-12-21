@@ -9,10 +9,13 @@ import type {
   MachineState,
   MachineStateView,
   MachineStatus,
+  RemoteConnectionConfig,
+  RemoteNetworkAddress,
   RemoteWorkspaceInfo,
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
-import { DEFAULT_CREDENTIAL_MODE } from '../shared/types'
+import { DEFAULT_CREDENTIAL_MODE, DEFAULT_REMOTE_CONNECTION_PORT } from '../shared/types'
+import { remoteConnectionOrigin } from '../shared/remote-connection'
 import { useI18n, type I18nKey } from './i18n'
 
 const STATE_KEY: Record<MachineState, I18nKey> = {
@@ -67,6 +70,22 @@ interface MachineOptionsValue {
   nodeMirror: string
   credentialMode: CredentialMode
   envVars: EnvVarRow[]
+}
+
+interface RemoteConnectionValue {
+  enabled: boolean
+  bindHost: string
+  publicHost: string
+  port: string
+}
+
+function remoteConnectionValueFrom(config: RemoteConnectionConfig | undefined): RemoteConnectionValue {
+  return {
+    enabled: config?.enabled === true,
+    bindHost: config?.bindHost ?? '',
+    publicHost: config?.publicHost ?? '',
+    port: config?.port === undefined ? '' : String(config.port),
+  }
 }
 
 function envVarsToRows(envVars: Record<string, string> | undefined): EnvVarRow[] {
@@ -258,6 +277,169 @@ function MachineOptionsFields(props: {
   )
 }
 
+function RemoteConnectionFields(props: {
+  machine: MachineInfo
+  idPrefix: string
+  value: RemoteConnectionValue
+  onChange: (next: RemoteConnectionValue) => void
+}): ReactElement {
+  const t = useI18n()
+  const { value, onChange, machine } = props
+  const supported = machine.source !== 'wsl'
+  const [addresses, setAddresses] = useState<RemoteNetworkAddress[]>([])
+  const [loading, setLoading] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+
+  const loadAddresses = async (): Promise<void> => {
+    setLoading(true)
+    setError(undefined)
+    try {
+      const result = await apiPost<{ addresses: RemoteNetworkAddress[] }>('/machines/remote-addresses', {
+        machineId: machine.id,
+      })
+      setAddresses(result.addresses)
+      setLoaded(true)
+    } catch (reason) {
+      setLoaded(false)
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (supported) void loadAddresses()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supported, machine.id])
+
+  const previewHost = value.publicHost.trim() || value.bindHost.trim()
+  const port = value.port.trim() === '' ? DEFAULT_REMOTE_CONNECTION_PORT : Number(value.port)
+  const previewUrl =
+    supported &&
+    value.enabled &&
+    value.bindHost.trim() !== '' &&
+    previewHost !== '' &&
+    Number.isInteger(port) &&
+    port >= 1 &&
+    port <= 65535
+      ? `http://${previewHost}:${port}`
+      : undefined
+
+  return (
+    <>
+      <div className="drw-panel-title" style={{ marginTop: 14 }}>
+        {t('config.remoteConnection.title')}
+      </div>
+      {!supported ? (
+        <div className="drw-field">
+          <span className="drw-hint">{t('config.remoteConnection.wslUnsupported')}</span>
+        </div>
+      ) : (
+        <>
+          <div className="drw-field">
+            <span className="drw-hint">{t('config.remoteConnection.hint')}</span>
+            <label className="drw-check">
+              <input
+                type="checkbox"
+                checked={value.enabled}
+                onChange={(event) => onChange({ ...value, enabled: event.target.checked })}
+              />
+              {t('config.remoteConnection.enabled')}
+            </label>
+            {value.enabled && <span className="drw-warnish">{t('config.remoteConnection.warning')}</span>}
+          </div>
+          {value.enabled && (
+            <>
+              <div className="drw-field">
+                <label htmlFor={`${props.idPrefix}-remote-bind`}>{t('config.remoteConnection.bindHost')}</label>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {addresses.length > 0 ? (
+                    <select
+                      id={`${props.idPrefix}-remote-bind`}
+                      className="drw-select"
+                      value={value.bindHost}
+                      onChange={(event) => onChange({ ...value, bindHost: event.target.value })}
+                    >
+                      <option value="">{t('config.remoteConnection.bindHostPlaceholder')}</option>
+                      {value.bindHost !== '' &&
+                        !addresses.some((item) => item.address === value.bindHost) && (
+                          <option value={value.bindHost}>
+                            {t('config.remoteConnection.currentAddress', { address: value.bindHost })}
+                          </option>
+                        )}
+                      {addresses.map((item) => (
+                        <option key={`${item.name}:${item.address}`} value={item.address}>
+                          {`${item.name} · ${item.address}`}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={`${props.idPrefix}-remote-bind`}
+                      className="drw-input drw-mono"
+                      value={value.bindHost}
+                      onChange={(event) => onChange({ ...value, bindHost: event.target.value })}
+                      placeholder={t('config.remoteConnection.bindHostPlaceholder')}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="drw-btn drw-btn-sm"
+                    onClick={() => { void loadAddresses() }}
+                    disabled={loading}
+                    style={{ flex: 'none' }}
+                  >
+                    {loading
+                      ? t('config.remoteConnection.addressesLoading')
+                      : t('config.remoteConnection.refreshAddresses')}
+                  </button>
+                </div>
+                <span className="drw-hint">{t('config.remoteConnection.bindHostHint')}</span>
+                {error !== undefined ? (
+                  <span className="drw-warnish">{error}</span>
+                ) : loaded && addresses.length === 0 ? (
+                  <span className="drw-hint">{t('config.remoteConnection.addressesEmpty')}</span>
+                ) : null}
+              </div>
+              <div className="drw-grid">
+                <div className="drw-field">
+                  <label htmlFor={`${props.idPrefix}-remote-public`}>{t('config.remoteConnection.publicHost')}</label>
+                  <input
+                    id={`${props.idPrefix}-remote-public`}
+                    className="drw-input drw-mono"
+                    value={value.publicHost}
+                    onChange={(event) => onChange({ ...value, publicHost: event.target.value })}
+                    placeholder={t('config.remoteConnection.publicHostPlaceholder')}
+                  />
+                  <span className="drw-hint">{t('config.remoteConnection.publicHostHint')}</span>
+                </div>
+                <div className="drw-field">
+                  <label htmlFor={`${props.idPrefix}-remote-port`}>{t('config.remoteConnection.port')}</label>
+                  <input
+                    id={`${props.idPrefix}-remote-port`}
+                    className="drw-input drw-mono"
+                    inputMode="numeric"
+                    value={value.port}
+                    onChange={(event) => onChange({ ...value, port: event.target.value })}
+                    placeholder={t('config.remoteConnection.portPlaceholder')}
+                  />
+                  <span className="drw-hint">{t('config.remoteConnection.portHint')}</span>
+                </div>
+              </div>
+              {previewUrl !== undefined && (
+                <div className="drw-field">
+                  <span className="drw-hint">{t('config.remoteConnection.preview', { url: previewUrl })}</span>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
 function AddMachineForm(props: {
   onSubmit: (input: {
     name?: string
@@ -395,6 +577,7 @@ function ConfigDialog(props: {
       nodeMirror?: string
       envVars?: Record<string, string>
       credentialMode: CredentialMode
+      remoteConnection: RemoteConnectionConfig
       connection?: MachineConnectionPatch
     },
   ) => Promise<void>
@@ -414,6 +597,9 @@ function ConfigDialog(props: {
     credentialMode: props.machine.credentialMode,
     envVars: envVarsToRows(props.machine.envVars),
   })
+  const [remoteConnection, setRemoteConnection] = useState<RemoteConnectionValue>(() =>
+    remoteConnectionValueFrom(props.machine.remoteConnection),
+  )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const sshEditable = props.machine.source !== 'wsl'
@@ -441,12 +627,32 @@ function ConfigDialog(props: {
       const trimmedRegistry = options.npmRegistry.trim()
       const trimmedNodeMirror = options.nodeMirror.trim()
       const envVars = envRowsToRecord(options.envVars)
+      let remoteConnectionConfig: RemoteConnectionConfig = { enabled: false }
+      if (remoteConnection.enabled && props.machine.source !== 'wsl') {
+        const portText = remoteConnection.port.trim()
+        let remotePort: number | undefined
+        if (portText !== '') {
+          remotePort = Number(portText)
+          if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
+            throw new Error(t('config.invalidPort'))
+          }
+        }
+        const bindHost = remoteConnection.bindHost.trim()
+        const publicHost = remoteConnection.publicHost.trim()
+        remoteConnectionConfig = {
+          enabled: true,
+          ...(bindHost === '' ? {} : { bindHost }),
+          ...(publicHost === '' ? {} : { publicHost }),
+          ...(remotePort === undefined ? {} : { port: remotePort }),
+        }
+      }
       await props.onSave(props.machine.id, {
         installNetwork: options.installNetwork,
         ...(trimmedRegistry === '' ? { npmRegistry: '' } : { npmRegistry: trimmedRegistry }),
         ...(trimmedNodeMirror === '' ? { nodeMirror: '' } : { nodeMirror: trimmedNodeMirror }),
         envVars,
         credentialMode: options.credentialMode,
+        remoteConnection: remoteConnectionConfig,
         ...(connection === undefined ? {} : { connection }),
       })
       props.onClose()
@@ -577,6 +783,12 @@ function ConfigDialog(props: {
             </>
           )}
           <MachineOptionsFields idPrefix="drw-config" value={options} onChange={setOptions} />
+          <RemoteConnectionFields
+            machine={props.machine}
+            idPrefix="drw-config"
+            value={remoteConnection}
+            onChange={setRemoteConnection}
+          />
           {error !== undefined && <div className="drw-errorbox">{error}</div>}
           <div className="drw-hint">{t('config.applyHint')}</div>
         </div>
@@ -627,6 +839,7 @@ export function WorkspacesView(props: {
       nodeMirror?: string
       envVars?: Record<string, string>
       credentialMode: CredentialMode
+      remoteConnection: RemoteConnectionConfig
       connection?: MachineConnectionPatch
     },
   ) => Promise<void>
@@ -757,6 +970,10 @@ export function WorkspacesView(props: {
       }),
     )
     metaParts.push(t('machine.credentialMode', { mode: t(CREDENTIAL_SHORT_KEY[machine.credentialMode]) }))
+    const remoteConnectionUrl = remoteConnectionOrigin(machine.remoteConnection)
+    if (remoteConnectionUrl !== undefined) {
+      metaParts.push(t('machine.remoteConnection', { url: remoteConnectionUrl }))
+    }
     if (machine.npmRegistry !== undefined) metaParts.push(t('machine.npmRegistry', { registry: machine.npmRegistry }))
     if (machine.nodeMirror !== undefined) metaParts.push(t('machine.nodeMirror', { mirror: machine.nodeMirror }))
     if (machine.envVars !== undefined) {

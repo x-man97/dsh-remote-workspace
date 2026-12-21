@@ -6,9 +6,11 @@ import type {
   CredentialMode,
   InstallNetwork,
   ManualMachine,
+  RemoteConnectionConfig,
   Settings,
   WindowMode,
 } from '../shared/types.js'
+import { normalizeRemoteConnectionInput } from './remote-connection.js'
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultSyncConfig: true,
@@ -27,6 +29,7 @@ export interface MachineConfigRecord {
   nodeMirror?: string
   envVars?: Record<string, string>
   credentialMode?: CredentialMode
+  remoteConnection?: RemoteConnectionConfig
 }
 
 export interface HostOverride {
@@ -176,6 +179,8 @@ export function createLocalStore(dataDir: string): LocalStore {
           ) {
             entry.credentialMode = record.credentialMode
           }
+          const remoteConnection = normalizeRemoteConnectionInput(record.remoteConnection)
+          if (remoteConnection.ok && remoteConnection.value !== undefined) entry.remoteConnection = remoteConnection.value
           if (Object.keys(entry).length > 0) result[id] = entry
         }
         return result

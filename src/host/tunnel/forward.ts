@@ -30,6 +30,7 @@ export class Tunnel {
     private readonly transport: RemoteTransport,
     private remotePort: number,
     private readonly t: Translator,
+    private remoteHost = '127.0.0.1',
   ) {}
 
   get origin(): string {
@@ -38,6 +39,10 @@ export class Tunnel {
 
   get targetPort(): number {
     return this.remotePort
+  }
+
+  get targetHost(): string {
+    return this.remoteHost
   }
 
   start(): Promise<void> {
@@ -51,7 +56,7 @@ export class Tunnel {
           return
         }
         this.transport
-          .forwardOut('127.0.0.1', this.remotePort)
+          .forwardOut(this.remoteHost, this.remotePort)
           .then((channel) => {
             if (socket.destroyed) {
               channel.close()
@@ -90,8 +95,9 @@ export class Tunnel {
   }
 
   /** After a remote runtime restart the listener stays; new connections target the new remote port. */
-  setRemotePort(port: number): void {
+  setRemotePort(port: number, host = this.remoteHost): void {
     this.remotePort = port
+    this.remoteHost = host
     for (const socket of this.sockets) socket.destroy()
   }
 

@@ -24,7 +24,9 @@ import type {
   PlanResult,
   PlanSelection,
   PluginRow,
+  RemoteConnectionConfig,
   RemoteBundleInfo,
+  RemoteNetworkAddress,
   RemotePluginsView,
   Settings,
   RemoteWorkspaceInfo,
@@ -32,6 +34,7 @@ import type {
   WindowMode,
 } from '../shared/types.js'
 import { DEFAULT_CREDENTIAL_MODE } from '../shared/types.js'
+import { effectiveRemoteConnection } from '../shared/remote-connection.js'
 import {
   resolveLocalCredentialValue,
   resolveLocalDeepSeekAccount,
@@ -41,6 +44,8 @@ import {
 } from './credential/local-credentials.js'
 import { credentialProxyBaseUrl, LocalCredentialProxy } from './credential/proxy.js'
 import { ServiceError } from './errors.js'
+import { normalizeRemoteConnectionInput, type RemoteConnectionInputError } from './remote-connection.js'
+import { listRemoteNetworkAddresses, listRemoteNetworkAddressesShell } from './remote-addresses.js'
 import {
   isProxyableModelProvider,
   localEnvProviderEnv as buildLocalModelProviderEnv,
@@ -101,6 +106,7 @@ interface MachineSession {
     nodeMirror: string
     envVars: Record<string, string>
     credentialMode: CredentialMode
+    remoteConnection?: RemoteConnectionConfig
   }
   tunnel?: Tunnel
   runtime?: RemoteRuntime
@@ -171,6 +177,15 @@ const CREDENTIAL_SOURCE_KEYS: Record<DeepSeekCredentialSource, HostMessageKey> =
   env: 'credential.source.env',
   dotenv: 'credential.source.dotenv',
   account: 'credential.source.account',
+}
+
+const REMOTE_CONNECTION_ERROR_KEYS: Record<RemoteConnectionInputError, HostMessageKey> = {
+  invalid: 'error.remoteConnectionInvalid',
+  bindRequired: 'error.remoteBindHostRequired',
+  bindInvalid: 'error.remoteBindHostInvalid',
+  bindLoopback: 'error.remoteBindHostLoopback',
+  publicInvalid: 'error.remotePublicHostInvalid',
+  portInvalid: 'error.remotePortInvalid',
 }
 
 const CUSTOM_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -299,6 +314,7 @@ export class RemoteWorkspaceService {
         ...(typeof record?.nodeMirror === 'string' && record.nodeMirror !== '' ? { nodeMirror: record.nodeMirror } : {}),
         ...(record?.envVars !== undefined && Object.keys(record.envVars).length > 0 ? { envVars: { ...record.envVars } } : {}),
         credentialMode,
+        ...(record?.remoteConnection === undefined ? {} : { remoteConnection: { ...record.remoteConnection } }),
       }
     }
     const result: MachineInfo[] = []
@@ -351,6 +367,26 @@ export class RemoteWorkspaceService {
       })
     }
     return result
+  }
+
+  /**
+   * Non-loopback IPv4 addresses on the remote host. Reuse the connected runtime's Node when available;
+   * otherwise briefly open (or reuse) the SSH transport and read interface data with POSIX tools.
+   */
+  async getRemoteNetworkAddresses(machineId: string, t: Translator): Promise<RemoteNetworkAddress[]> {
+    const machine = this.resolveMachine(machineId, t)
+    if (machine.source === 'wsl') throw new ServiceError('REMOTE_CONNECTION_UNSUPPORTED', t('error.remoteConnectionWslUnsupported'))
+    const session = this.sessions.get(machineId)
+    if (session?.transport !== undefined && !session.transport.isClosed && session.runtime !== undefined) {
+      return listRemoteNetworkAddresses(session.transport, session.runtime.nodePath, t)
+    }
+    const reusable = session?.transport !== undefined && !session.transport.isClosed ? session.transport : undefined
+    const transport = reusable ?? (await this.connectTransport(machine, t))
+    try {
+      return await listRemoteNetworkAddressesShell(transport, t)
+    } finally {
+      if (reusable === undefined) transport.end()
+    }
   }
 
   resolveMachine(machineId: string, t: Translator): MachineInfo {
@@ -783,6 +819,7 @@ export class RemoteWorkspaceService {
     nodeMirror: string
     envVars: Record<string, string>
     credentialMode: CredentialMode
+    remoteConnection?: RemoteConnectionConfig
   } {
     const record = this.store.machineConfig.load()[machineId]
     const credentialMode: CredentialMode =
@@ -797,6 +834,7 @@ export class RemoteWorkspaceService {
       nodeMirror: typeof record?.nodeMirror === 'string' ? record.nodeMirror : '',
       envVars: { ...(record?.envVars ?? {}) },
       credentialMode,
+      ...(record?.remoteConnection === undefined ? {} : { remoteConnection: { ...record.remoteConnection } }),
     }
   }
 
@@ -807,6 +845,7 @@ export class RemoteWorkspaceService {
       nodeMirror: string
       envVars: Record<string, string>
       credentialMode: CredentialMode
+      remoteConnection?: RemoteConnectionConfig
     },
     input: {
       installNetwork?: unknown
@@ -814,6 +853,7 @@ export class RemoteWorkspaceService {
       nodeMirror?: unknown
       envVars?: unknown
       credentialMode?: unknown
+      remoteConnection?: unknown
     },
     t: Translator,
   ): {
@@ -822,6 +862,7 @@ export class RemoteWorkspaceService {
     nodeMirror: string
     envVars: Record<string, string>
     credentialMode: CredentialMode
+    remoteConnection?: RemoteConnectionConfig
   } {
     let installNetwork: InstallNetwork = current.installNetwork
     if (input.installNetwork !== undefined) {
@@ -881,7 +922,22 @@ export class RemoteWorkspaceService {
     if (input.envVars !== undefined) {
       envVars = resolveCustomEnvVars(input.envVars, t)
     }
-    return { installNetwork, npmRegistry, nodeMirror, envVars, credentialMode }
+    let remoteConnection = current.remoteConnection
+    if (input.remoteConnection !== undefined) {
+      const normalized = normalizeRemoteConnectionInput(input.remoteConnection)
+      if (!normalized.ok) {
+        throw new ServiceError('INVALID_REMOTE_CONNECTION', t(REMOTE_CONNECTION_ERROR_KEYS[normalized.error]))
+      }
+      remoteConnection = normalized.value
+    }
+    return {
+      installNetwork,
+      npmRegistry,
+      nodeMirror,
+      envVars,
+      credentialMode,
+      ...(remoteConnection === undefined ? {} : { remoteConnection }),
+    }
   }
 
   /** Per-machine npm network, registry mirror, Node download source, custom env vars and model credential configuration. */
@@ -893,11 +949,15 @@ export class RemoteWorkspaceService {
       nodeMirror?: unknown
       envVars?: unknown
       credentialMode?: unknown
+      remoteConnection?: unknown
     },
     t: Translator,
   ): MachineInfo {
-    this.resolveMachine(machineId, t)
+    const machine = this.resolveMachine(machineId, t)
     const next = this.resolveMachineConfigPatch(this.machineConfigFor(machineId), input, t)
+    if (next.remoteConnection !== undefined && machine.source === 'wsl') {
+      throw new ServiceError('REMOTE_CONNECTION_UNSUPPORTED', t('error.remoteConnectionWslUnsupported'))
+    }
     const configs = this.store.machineConfig.load()
     configs[machineId] = {
       installNetwork: next.installNetwork,
@@ -905,6 +965,7 @@ export class RemoteWorkspaceService {
       ...(next.nodeMirror === '' ? {} : { nodeMirror: next.nodeMirror }),
       ...(Object.keys(next.envVars).length === 0 ? {} : { envVars: next.envVars }),
       credentialMode: next.credentialMode,
+      ...(next.remoteConnection === undefined ? {} : { remoteConnection: next.remoteConnection }),
     }
     this.store.machineConfig.save(configs)
     return this.resolveMachine(machineId, t)
@@ -1090,16 +1151,21 @@ export class RemoteWorkspaceService {
       return existing
     }
 
+    const machineCfg = this.machineConfigFor(machineId)
+    const isWsl = machine.source === 'wsl'
+    const remoteConnection = effectiveRemoteConnection(machineCfg.remoteConnection)
+    if (remoteConnection !== undefined && isWsl) {
+      throw new ServiceError('REMOTE_CONNECTION_UNSUPPORTED', t('error.remoteConnectionWslUnsupported'))
+    }
+
     const session: MachineSession = {
       status: { machineId, state: 'checking', updatedAt: now() },
     }
     this.sessions.set(machineId, session)
 
     const settings = this.getSettings()
-    const machineCfg = this.machineConfigFor(machineId)
     const localProviders = this.localModelProviders()
     const providerDefaultBaseUrls = this.localModelProviderDefaults()
-    const isWsl = machine.source === 'wsl'
     const stepSsh = op?.addStep(isWsl ? t('connect.step.wsl') : t('connect.step.ssh'))
     const stepNetwork = op?.addStep(t('connect.step.network'))
     const stepCredential =
@@ -1229,6 +1295,17 @@ export class RemoteWorkspaceService {
       throwIfAborted()
       await ensureProfile(transport, rpaths, runtime, (line) => op?.log(line), t)
       throwIfAborted()
+      if (remoteConnection !== undefined) {
+        const addresses = await listRemoteNetworkAddresses(transport, runtime.nodePath, t)
+        if (!addresses.some((item) => item.address === remoteConnection.bindHost)) {
+          throw new Error(
+            t('connect.error.remoteBindHostUnavailable', {
+              host: remoteConnection.bindHost,
+              available: addresses.map((item) => item.address).join(', ') || '-',
+            }),
+          )
+        }
+      }
       if (session.proxyTunnel !== undefined) {
         op?.log(t('connect.log.proxyHitsProvision', { count: session.proxyTunnel.hits }))
       }
@@ -1273,6 +1350,10 @@ export class RemoteWorkspaceService {
         const sameCredential = sameCredentialMode && sameCredentialPort
         const sameModelProviders = !providerSync.changed
         const sameEnvVars = sameStringRecord(run.envVars, machineCfg.envVars)
+        const sameRemoteConnection =
+          (run.remoteConnection?.bindHost ?? '127.0.0.1') === (remoteConnection?.bindHost ?? '127.0.0.1') &&
+          (run.remoteConnection?.port ?? 0) === (remoteConnection?.port ?? 0) &&
+          (run.remoteConnection?.publicHost ?? '') === (remoteConnection?.publicHost ?? '')
         if (
           alive &&
           run.version === runtime.version &&
@@ -1280,6 +1361,7 @@ export class RemoteWorkspaceService {
           sameNetwork &&
           sameCredential &&
           sameModelProviders &&
+          sameRemoteConnection &&
           sameEnvVars
         ) {
           reused = true
@@ -1287,13 +1369,15 @@ export class RemoteWorkspaceService {
         } else if (alive) {
           const reason = !sameModelProviders
             ? t('connect.reason.modelProvidersChanged')
-            : !sameCredential
-              ? t('connect.reason.credentialChanged')
-              : !sameNetwork
-                ? t('connect.reason.networkChanged')
-                : !sameEnvVars
-                  ? t('connect.reason.envChanged')
-                  : t('connect.reason.runtimeChanged')
+            : !sameRemoteConnection
+              ? t('connect.reason.remoteConnectionChanged')
+              : !sameCredential
+                ? t('connect.reason.credentialChanged')
+                : !sameNetwork
+                  ? t('connect.reason.networkChanged')
+                  : !sameEnvVars
+                    ? t('connect.reason.envChanged')
+                    : t('connect.reason.runtimeChanged')
           op?.log(t('connect.log.configMismatch', { reason }))
           await stopRuntime(transport, rpaths)
           run = undefined
@@ -1333,6 +1417,7 @@ export class RemoteWorkspaceService {
           ...(machineCfg.npmRegistry === '' ? {} : { npmRegistry: machineCfg.npmRegistry }),
           ...(Object.keys(machineCfg.envVars).length === 0 ? {} : { envVars: machineCfg.envVars }),
           credentialMode: machineCfg.credentialMode,
+          ...(remoteConnection === undefined ? {} : { remoteConnection }),
           ...(op === undefined ? {} : { signal: op.signal }),
           ...(proxyCredential === undefined
             ? {}
@@ -1353,7 +1438,7 @@ export class RemoteWorkspaceService {
         remotePort: run.remotePort,
         runtimeVersion: runtime.version,
       })
-      tunnel = new Tunnel(localPort, transport, run.remotePort, t)
+      tunnel = new Tunnel(localPort, transport, run.remotePort, t, run.remoteConnection?.bindHost ?? '127.0.0.1')
       try {
         await tunnel.start()
       } catch (error) {
@@ -1375,7 +1460,22 @@ export class RemoteWorkspaceService {
         remotePort: run.remotePort,
         runtimeVersion: runtime.version,
       })
-      op?.step(stepTunnel ?? '', 'done', t('connect.detail.tunnel', { local: localPort, remote: run.remotePort }))
+      op?.step(
+        stepTunnel ?? '',
+        'done',
+        t('connect.detail.tunnel', {
+          local: localPort,
+          target: `${run.remoteConnection?.bindHost ?? '127.0.0.1'}:${run.remotePort}`,
+        }),
+      )
+      if (run.remoteConnection !== undefined) {
+        const publicHost = run.remoteConnection.publicHost ?? run.remoteConnection.bindHost
+        op?.log(
+          t('connect.log.remoteConnection', {
+            url: `http://${publicHost}:${run.remoteConnection.port}`,
+          }),
+        )
+      }
       op?.log(t('connect.log.connected'))
       return session
     } catch (error) {
@@ -2042,6 +2142,7 @@ export class RemoteWorkspaceService {
       }
     }
     const localProviders = this.localModelProviders()
+    const remoteConnection = effectiveRemoteConnection(cfg.remoteConnection)
     const providerEnv = this.modelProviderEnv(
       mode,
       session.status.machineId,
@@ -2055,6 +2156,7 @@ export class RemoteWorkspaceService {
       ...(cfg.npmRegistry === '' ? {} : { npmRegistry: cfg.npmRegistry }),
       ...(Object.keys(cfg.envVars ?? {}).length === 0 ? {} : { envVars: cfg.envVars }),
       credentialMode: mode,
+      ...(remoteConnection === undefined ? {} : { remoteConnection }),
       ...(proxyCredential === undefined
         ? {}
         : {
@@ -2064,7 +2166,7 @@ export class RemoteWorkspaceService {
       log: (line) => handle.log(line),
     })
     session.run = run
-    session.tunnel.setRemotePort(run.remotePort)
+    session.tunnel.setRemotePort(run.remotePort, run.remoteConnection?.bindHost ?? '127.0.0.1')
     session.api = await RemoteApi.connect(run.localPort, run.token, t)
     this.setStatus(session, 'connected', undefined, {
       localPort: run.localPort,

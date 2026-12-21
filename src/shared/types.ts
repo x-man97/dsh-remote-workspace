@@ -7,6 +7,32 @@ export type WindowMode = 'auto' | 'overlay' | 'external-browser'
 
 export type InstallNetwork = 'tunnel' | 'direct'
 
+/** Default listener/advertised port when remote connection is enabled without an explicit port. */
+export const DEFAULT_REMOTE_CONNECTION_PORT = 3080
+
+/** Per-machine DSH Web remote connection settings (plain HTTP; no TLS or reverse proxy). */
+export interface RemoteConnectionConfig {
+  enabled: boolean
+  /** Remote NIC IPv4 address the managed DSH listener binds to. */
+  bindHost?: string
+  /** Optional advertised IPv4 or DNS host when it differs from the bind address. */
+  publicHost?: string
+  /** Optional fixed listener/advertised port; defaults to 3080 when enabled. */
+  port?: number
+}
+
+/** Effective launch target derived from a validated remote-connection configuration. */
+export interface RemoteConnectionTarget {
+  bindHost: string
+  port: number
+  publicHost?: string
+}
+
+export interface RemoteNetworkAddress {
+  name: string
+  address: string
+}
+
 export interface Settings {
   defaultSyncConfig: boolean
   defaultSyncData: boolean
@@ -28,6 +54,8 @@ export interface MachineConfig {
   /** Custom environment variables injected into the remote DSH runtime launch (plugin-managed variables win). */
   envVars?: Record<string, string>
   credentialMode: CredentialMode
+  /** Optional DSH Web remote connection listener; absent means loopback-only. */
+  remoteConnection?: RemoteConnectionConfig
 }
 
 export interface ManualMachine {
@@ -57,6 +85,7 @@ export interface MachineInfo {
   nodeMirror?: string
   envVars?: Record<string, string>
   credentialMode: CredentialMode
+  remoteConnection?: RemoteConnectionConfig
   /** Hidden from the host list; the host remains usable and can be shown again. */
   hidden?: boolean
   /** An SSH password is saved locally (the password itself is never returned to clients). */

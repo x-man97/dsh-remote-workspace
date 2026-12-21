@@ -71,7 +71,7 @@ DSH 的 Host、Client 插件与数据都绑定在同一个 profile 上。用户�
 
 | 能力 | 位置/接口 | 对本插件的用途 |
 |---|---|---|
-| Web 启动参数 | `--profile`、`--host 127.0.0.1`、`--port 0`（系统分配）、`--no-open`、`--trusted-host <authority>` | 远端运行时只绑回环、随机端口、不弹浏览器、信任本机隧道 authority |
+| Web 启动参数 | `--profile`、`--host`、`--port`、`--no-open`、`--public-url`、`--trusted-host <authority>` | 默认只绑回环、随机端口、不弹浏览器、信任本机隧道 authority；按主机显式开启远程连接时可绑远端网卡 IPv4、固定端口并公布可选对外地址 |
 | 启动令牌与 Cookie | `dsh-host-authentication-token`：启动 URL 带 `?token=`，`GET /?token=` 换取签名 Cookie 并 303 跳转；`/connect?token=` 换取 API 凭据 | 本地服务端换取 Cookie 调远端 API；远端窗口直接用令牌 URL 登录 |
 | 同源 RPC | `dsh-client-connection`：`POST /api/<namespace>/<method>`，请求体 `{ type:'client-request', rpcId, method, payload:{ args } }` | 本地宿主经隧道调用远端插件管理 API |
 | 插件管理 Remote | `pluginManager/listBundles`、`listPlugins`、`inspect`、`installBundle`（支持 `enabled`、`saveExact`、`requestId`、构建审批 `approvedBuilds` 等）、`waitForInstall`、`cancelInstall`、`removeBundle`、`setBundleEnabled`、`setPluginEnabled`、`updateBundle` 等；`pluginInventory/list` 提供运行态快照 | 远端插件清单、差异、安装/卸载/启停、构建脚本审批、重启判定 |
@@ -249,6 +249,7 @@ PATH=<runtimeBin>:<managedPnpmBin>:$PATH \
 
 - 凭据按设置页选择的模式额外注入（`remote-native` 不注入；`local-env` 注入本地密钥环境变量；`local-proxy` 先建立反向隧道并注入占位凭据/路由，见 4.6）。
 - 主机配置里的**自定义环境变量**（键→值，如 `NODE_OPTIONS=--report-exclude-network`）并入启动环境：仅注入远端 DSH 运行时进程（不影响安装阶段与本地宿主）；插件管理的凭据/代理/npm 源变量优先，`DSH_HOME` / `DSH_AGENTS_HOME` 为保留键禁止自定义；键需匹配 `[A-Za-z_][A-Za-z0-9_]*`。其集合记录在 `run/remote.json` 的 `envVars`，与主机配置不一致时下次连接自动重启远端运行时。
+- **远程连接**（`machine-config.json` 的 `remoteConnection`，仅 SSH 主机）：开启后把托管 DSH 的 `--host` 从 `127.0.0.1` 改为所选远端网卡 IPv4、`--port` 改为配置端口（留空默认 `3080`），可选对外地址（IPv4/域名）不同时追加 `--public-url http://<对外地址>:<端口>` 与对应 `--trusted-host`；本地访问仍走 SSH 隧道，但远端目标改为绑定地址，并保留本地隧道的 `127.0.0.1:<localPort>` 信任项。启动目标记录在 `run/remote.json` 的 `remoteConnection`，变化会触发运行时重启。该功能为明文 HTTP，无 TLS/反向代理，默认关闭；WSL 主机暂不支持。读取网卡时若当前没有活动连接则临时建立 SSH transport，用 POSIX `ip`/`ifconfig` 读取后立即关闭；已连接且运行时可用时仍由托管 Node 执行 `os.networkInterfaces()`。
 - 以分离会话方式启动（`setsid` + stdio 重定向到 `logs/runtime.log`），通过 SSH exec 读取日志/输出直到出现形如 `dsh web: http://127.0.0.1:<remotePort>/?token=<launchToken>` 的启动行（冷启动超时如 180s）；解析 `remotePort` 与 token。
 - 原子写 `run/remote.json`（`0600`）：`{ pid, version, remotePort, localPort, launchUrl, startedAt, owner, container, proxyPort?, npmRegistry?, envVars?, credentialMode? }`。token 不写本地日志、不出现在界面。
 - 健康检查：经隧道 `GET /`（带 token）应得 303 + `Set-Cookie`；随后 `POST /api/pluginManager/listBundles` 验证 API 可用。
@@ -939,10 +940,10 @@ sequenceDiagram
     LH->>SSH: 安装或上传运行时，初始化托管 home 与 profile(remote)
   end
   LH->>LH: 确保该机器 localPort 已分配
-  LH->>SSH: 启动 dsh --profile remote --host 127.0.0.1 --port 0 --no-open --trusted-host 127.0.0.1:localPort
+  LH->>SSH: 启动 dsh --profile remote --host <绑定地址> --port <端口> --no-open --trusted-host ...
   RT-->>LH: stdout 输出 dsh web URL（含 token 与 remotePort）
   LH->>SSH: 原子写远端 run 文件（0600）
-  LH->>SSH: 建立 127.0.0.1:localPort → forwardOut(127.0.0.1:remotePort)
+  LH->>SSH: 建立 127.0.0.1:localPort → forwardOut(<绑定地址>:remotePort)
   LH->>RT: 经隧道用 token 换取服务端 Cookie 并做健康检查
   LH-->>RD: 返回隧道 URL（带 token），按窗口形态打开/聚焦（原生独立窗口 / 浮层多标签 / 系统浏览器窗口）
   RD->>RT: 经隧道加载远端 UI（HTTP + WebSocket）
@@ -1021,7 +1022,7 @@ flowchart TD
 
 - **单元测试**：`~/.ssh/config` 解析；spec 解析与 `pnpm pack` 上传物校验；Plan 生成与指纹失效（`fill`/`mirror`、默认保留远端、`mirror` 卸载清单必须显式勾选）；YAML patch 抽取/合并（保留 `!!js`、注释、last-wins 语义、幂等）；排除/敏感规则匹配；基线冲突矩阵逐格测试（默认保留远端）；路径映射（本地 profile → 远端托管 profile、home 级）；SQLite 识别 / 快照摘要基线 / 失败跳过 / sidecar 清理顺序；设置 schema 默认值与校验；token URL 解析与 run 文件读写；状态机转换表；错误码到用户文案；本地凭据解析（API Key / DeepSeek 账号 grant 回退与路由偏好、mock/loopback 防护）；`local-proxy` 账号 token 注入与源站校验；默认模型镜像、通道路由映射与还原。
 - **集成测试**：本地 sshd 回环或 Linux 容器作为远端，安装真实 DSH 0.3 运行时；覆盖：隔离托管根初始化（并断言远端 `~/.dsh` 前后无变化）、模板 profile 初始化、启动/复用/停止/旧版本清理、隧道 HTTP+WS、token 换 Cookie、`pluginManager` 调用、安装 registry 包与上传 tgz、构建审批、需要重启、配置合并（冲突默认保留远端）、数据同步与自动回滚、SQLite 活跃 WAL 快照与替换、备份恢复、`local-proxy` 模型请求经反向隧道到达本机假上游、并发操作串行化。
-- **安全测试**：本地 API 未鉴权/跨源请求被拒；主机密钥不匹配中止；日志与操作记录不出现 token/密码/密钥字段；secrets 文件与敏感配置字段不会出现在任何 Plan 的写入列表；运行时不监听非回环地址；`local-proxy` 模式下远端拿不到真实 key；agent 写工具未经审批不会执行。
+- **安全测试**：本地 API 未鉴权/跨源请求被拒；主机密钥不匹配中止；日志与操作记录不出现 token/密码/密钥字段；secrets 文件与敏感配置字段不会出现在任何 Plan 的写入列表；默认运行时只监听回环，仅显式开启远程连接的 SSH 主机监听所选非回环地址；`local-proxy` 模式下远端拿不到真实 key；agent 写工具未经审批不会执行。
 - **UI 测试**：React 组件测试（列表状态矩阵、预览对话框、冲突逐项决策、设置页选项与禁用态、错误态、窗口单例注册表与打开方式解析）；桌面/浏览器手工或 Playwright 验证桌面浮层多标签（各自独立 webview/partition、切换不重载、关闭单端不影响其他端）、看门狗、跨机器隔离、返回/停止、系统浏览器窗口打开；`app-window` 分支用 mock 的 `dshDesktop.windows` 做能力门禁与回归；slash 命令与工具输出 snapshot。
 - **回归基线**：以 `dsh-database-view`（配置 + `connections.json` + `secrets.json` 排除 + SQLite）、`dsh-email`（配置含敏感字段）、一个 `link:` 本地开发插件作为同步样本。
 
