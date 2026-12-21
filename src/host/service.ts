@@ -370,7 +370,7 @@ export class RemoteWorkspaceService {
   }
 
   /**
-   * Non-loopback IPv4 addresses on the remote host. Reuse the connected runtime's Node when available;
+   * Non-loopback IPv4/IPv6 addresses on the remote host. Reuse the connected runtime's Node when available;
    * otherwise briefly open (or reuse) the SSH/WSL transport and read interface data with POSIX tools.
    */
   async getRemoteNetworkAddresses(machineId: string, t: Translator): Promise<RemoteNetworkAddress[]> {

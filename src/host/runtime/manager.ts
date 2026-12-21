@@ -5,6 +5,7 @@ import { posix, join } from 'node:path'
 
 import type { CredentialMode, RemoteConnectionTarget, Settings } from '../../shared/types.js'
 import { REMOTE_NODE_VERSION } from '../../shared/types.js'
+import { formatAuthority, stripHostBrackets } from '../../shared/remote-connection.js'
 import type { Translator } from '../i18n.js'
 import type { RemoteTransport } from '../transport.js'
 import { nodeSatisfies, shq } from '../util.js'
@@ -517,9 +518,9 @@ export async function readRunInfo(transport: RemoteTransport, paths: RemotePaths
       !Array.isArray(parsed.remoteConnection)
     ) {
       const candidate = parsed.remoteConnection as unknown as Record<string, unknown>
-      const bindHost = typeof candidate.bindHost === 'string' ? candidate.bindHost.trim() : ''
+      const bindHost = typeof candidate.bindHost === 'string' ? stripHostBrackets(candidate.bindHost) : ''
       const port = candidate.port
-      const publicHost = typeof candidate.publicHost === 'string' ? candidate.publicHost.trim() : ''
+      const publicHost = typeof candidate.publicHost === 'string' ? stripHostBrackets(candidate.publicHost) : ''
       if (bindHost !== '' && typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535) {
         remoteConnection = {
           bindHost,
@@ -603,17 +604,17 @@ function dshStartCommand(spec: StartScriptSpec): string {
   const extra = Object.entries(spec.extraEnv)
     .map(([key, value]) => `${key}=${shq(value)}`)
     .join(' ')
-  const host = spec.remoteConnection?.bindHost ?? '127.0.0.1'
+  const host = stripHostBrackets(spec.remoteConnection?.bindHost ?? '127.0.0.1')
   const port = spec.remoteConnection?.port ?? 0
   const trustedHosts = [`127.0.0.1:${localPort}`]
   if (spec.remoteConnection?.publicHost !== undefined) {
-    trustedHosts.push(`${spec.remoteConnection.publicHost}:${port}`)
+    trustedHosts.push(formatAuthority(spec.remoteConnection.publicHost, port))
   }
   const remoteArgs =
     `--host ${host} --port ${port} --no-open` +
     (spec.remoteConnection?.publicHost === undefined
       ? ''
-      : ` --public-url ${shq(`http://${spec.remoteConnection.publicHost}:${port}`)}`) +
+      : ` --public-url ${shq(`http://${formatAuthority(spec.remoteConnection.publicHost, port)}`)}`) +
     ` --trusted-host ${trustedHosts.join(' ')}`
   return (
     `env DSH_HOME=${shq(paths.homeDir)} DSH_AGENTS_HOME=${shq(paths.agentsDir)}` +

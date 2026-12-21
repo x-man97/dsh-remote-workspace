@@ -84,18 +84,18 @@ export const en: Record<keyof typeof zh, string> = {
   'config.remoteConnection.warning':
     'Exposes the remote DSH over plain HTTP; trusted LAN or Tailscale only.',
   'config.remoteConnection.bindHost': 'Remote bind address',
-  'config.remoteConnection.bindHostPlaceholder': 'Choose a remote IPv4 address',
+  'config.remoteConnection.bindHostPlaceholder': 'Choose a remote IPv4/IPv6 address',
   'config.remoteConnection.bindHostHint':
-    'Remote non-loopback IPv4; local tabs still use the tunnel.',
+    'Remote non-loopback IP; local tabs still use the tunnel.',
   'config.remoteConnection.addressesLoading': 'Reading remote network interfaces…',
   'config.remoteConnection.addressesEmpty':
-    'No interfaces found; check connectivity and retry, or enter an IPv4 address.',
+    'No interfaces found; check connectivity and retry, or enter an IP address.',
   'config.remoteConnection.refreshAddresses': 'Read interfaces',
   'config.remoteConnection.currentAddress': 'Current value ({address})',
   'config.remoteConnection.publicHost': 'Public address (optional)',
   'config.remoteConnection.publicHostPlaceholder': 'Blank uses the bind address',
   'config.remoteConnection.publicHostHint':
-    'Hostname or IPv4 only; no scheme, port or path.',
+    'Hostname or IP only; no scheme, port or path.',
   'config.remoteConnection.port': 'Public port (optional)',
   'config.remoteConnection.portPlaceholder': 'Blank defaults to 3080',
   'config.remoteConnection.portHint': 'Blank defaults to 3080.',

@@ -1,16 +1,15 @@
-import { isIPv4 } from 'node:net'
-
 import type { RemoteNetworkAddress } from '../shared/types.js'
 import type { Translator } from './i18n.js'
+import { isUsableRemoteHost } from './remote-connection.js'
 import type { RemoteTransport } from './transport.js'
 import { shq } from './util.js'
 
 const MARKER = 'DRW_NETWORK_ADDRESSES='
 export const REMOTE_NETWORK_ADDRESS_SCRIPT =
-  "(function(){const os=require('node:os');const out=[];for(const [name,list] of Object.entries(os.networkInterfaces())){for(const item of list||[]){if((item.family==='IPv4'||item.family===4)&&!item.internal&&!String(item.address).startsWith('169.254.'))out.push({name,address:item.address})}}process.stdout.write('DRW_NETWORK_ADDRESSES='+JSON.stringify(out)+'\\n')})()"
+  "(function(){const os=require('node:os');const out=[];for(const [name,list] of Object.entries(os.networkInterfaces())){for(const item of list||[]){if(!item.internal)out.push({name,address:item.address})}}process.stdout.write('DRW_NETWORK_ADDRESSES='+JSON.stringify(out)+'\\n')})()"
 export const REMOTE_NETWORK_ADDRESS_SHELL = [
   'if command -v ip >/dev/null 2>&1; then',
-  '  ip -4 -o addr show scope global 2>/dev/null || true',
+  '  ip -o addr show scope global 2>/dev/null || true',
   'elif command -v ifconfig >/dev/null 2>&1; then',
   '  ifconfig 2>/dev/null || true',
   'elif [ -x /sbin/ifconfig ]; then',
@@ -27,10 +26,8 @@ function normalizeAddresses(entries: Iterable<{ name: string; address: string }>
     if (
       name === '' ||
       /^lo\d*$/i.test(name) ||
-      !isIPv4(address) ||
-      address === '0.0.0.0' ||
-      address.startsWith('127.') ||
-      address.startsWith('169.254.') ||
+      address.includes('%') ||
+      !isUsableRemoteHost(address) ||
       seen.has(address)
     ) {
       continue
@@ -66,10 +63,10 @@ export function parseRemoteNetworkAddresses(output: string): RemoteNetworkAddres
   return normalizeAddresses(entries)
 }
 
-/** Parse Linux `ip -4 -o addr` or `ifconfig` output into remote NIC suggestions. */
+/** Parse Linux `ip -o addr` or `ifconfig` output into IPv4/IPv6 NIC suggestions. */
 export function parseRemoteNetworkAddressesText(output: string): RemoteNetworkAddress[] {
   const entries: Array<{ name: string; address: string }> = []
-  for (const match of output.matchAll(/^\s*\d+:\s+([^\s:]+)\s+inet\s+(\d+(?:\.\d+){3})\//gm)) {
+  for (const match of output.matchAll(/^\s*\d+:\s+([^\s:]+)\s+inet6?\s+([0-9a-fA-F:.]+)\//gm)) {
     entries.push({ name: match[1] ?? '', address: match[2] ?? '' })
   }
   let current = ''
@@ -80,13 +77,13 @@ export function parseRemoteNetworkAddressesText(output: string): RemoteNetworkAd
       current = header[1] ?? ''
       continue
     }
-    const inet = /^\s*inet(?:\s+addr:)?\s+(\d+(?:\.\d+){3})\b/.exec(line)
+    const inet = /^\s*inet6?\s+(?:addr:)?\s*([0-9a-fA-F:.]+)/.exec(line)
     if (inet !== null && current !== '') entries.push({ name: current, address: inet[1] ?? '' })
   }
   return normalizeAddresses(entries)
 }
 
-/** Read the remote host's non-loopback IPv4 addresses using the managed runtime's Node. */
+/** Read the remote host's non-loopback IPv4/IPv6 addresses using the managed runtime's Node. */
 export async function listRemoteNetworkAddresses(
   transport: RemoteTransport,
   nodePath: string,

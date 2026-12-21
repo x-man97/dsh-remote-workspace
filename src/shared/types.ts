@@ -13,9 +13,9 @@ export const DEFAULT_REMOTE_CONNECTION_PORT = 3080
 /** Per-machine DSH Web remote connection settings (plain HTTP; no TLS or reverse proxy). */
 export interface RemoteConnectionConfig {
   enabled: boolean
-  /** Remote NIC IPv4 address the managed DSH listener binds to. */
+  /** Remote NIC IPv4 or IPv6 address the managed DSH listener binds to. */
   bindHost?: string
-  /** Optional advertised IPv4 or DNS host when it differs from the bind address. */
+  /** Optional advertised IPv4, IPv6 or DNS host when it differs from the bind address. */
   publicHost?: string
   /** Optional fixed listener/advertised port; defaults to 3080 when enabled. */
   port?: number

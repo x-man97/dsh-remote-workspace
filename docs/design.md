@@ -71,7 +71,7 @@ DSH 的 Host、Client 插件与数据都绑定在同一个 profile 上。用户�
 
 | 能力 | 位置/接口 | 对本插件的用途 |
 |---|---|---|
-| Web 启动参数 | `--profile`、`--host`、`--port`、`--no-open`、`--public-url`、`--trusted-host <authority>` | 默认只绑回环、随机端口、不弹浏览器、信任本机隧道 authority；按主机显式开启远程连接时可绑远端网卡 IPv4、固定端口并公布可选对外地址 |
+| Web 启动参数 | `--profile`、`--host`、`--port`、`--no-open`、`--public-url`、`--trusted-host <authority>` | 默认只绑回环、随机端口、不弹浏览器、信任本机隧道 authority；按主机显式开启远程连接时可绑远端网卡 IPv4/IPv6、固定端口并公布可选对外地址 |
 | 启动令牌与 Cookie | `dsh-host-authentication-token`：启动 URL 带 `?token=`，`GET /?token=` 换取签名 Cookie 并 303 跳转；`/connect?token=` 换取 API 凭据 | 本地服务端换取 Cookie 调远端 API；远端窗口直接用令牌 URL 登录 |
 | 同源 RPC | `dsh-client-connection`：`POST /api/<namespace>/<method>`，请求体 `{ type:'client-request', rpcId, method, payload:{ args } }` | 本地宿主经隧道调用远端插件管理 API |
 | 插件管理 Remote | `pluginManager/listBundles`、`listPlugins`、`inspect`、`installBundle`（支持 `enabled`、`saveExact`、`requestId`、构建审批 `approvedBuilds` 等）、`waitForInstall`、`cancelInstall`、`removeBundle`、`setBundleEnabled`、`setPluginEnabled`、`updateBundle` 等；`pluginInventory/list` 提供运行态快照 | 远端插件清单、差异、安装/卸载/启停、构建脚本审批、重启判定 |
@@ -249,7 +249,7 @@ PATH=<runtimeBin>:<managedPnpmBin>:$PATH \
 
 - 凭据按设置页选择的模式额外注入（`remote-native` 不注入；`local-env` 注入本地密钥环境变量；`local-proxy` 先建立反向隧道并注入占位凭据/路由，见 4.6）。
 - 主机配置里的**自定义环境变量**（键→值，如 `NODE_OPTIONS=--report-exclude-network`）并入启动环境：仅注入远端 DSH 运行时进程（不影响安装阶段与本地宿主）；插件管理的凭据/代理/npm 源变量优先，`DSH_HOME` / `DSH_AGENTS_HOME` 为保留键禁止自定义；键需匹配 `[A-Za-z_][A-Za-z0-9_]*`。其集合记录在 `run/remote.json` 的 `envVars`，与主机配置不一致时下次连接自动重启远端运行时。
-- **远程连接**（`machine-config.json` 的 `remoteConnection`，SSH 与 WSL 主机）：开启后把托管 DSH 的 `--host` 从 `127.0.0.1` 改为所选远端网卡 IPv4、`--port` 改为配置端口（留空默认 `3080`），可选对外地址（IPv4/域名）不同时追加 `--public-url http://<对外地址>:<端口>` 与对应 `--trusted-host`；本地访问仍走 SSH 隧道，但远端目标改为绑定地址，并保留本地隧道的 `127.0.0.1:<localPort>` 信任项。启动目标记录在 `run/remote.json` 的 `remoteConnection`，变化会触发运行时重启。该功能为明文 HTTP，无 TLS/反向代理，默认关闭。WSL 下由于 Windows 到 WSL 的本地转发只覆盖回环，非回环目标通过分发版内的一次性 TCP 中继（监听 WSL 回环随机端口，转发到所选 IP:端口）访问，随隧道复用和关闭生命周期释放。读取网卡时若当前没有活动连接则临时建立 SSH/WSL transport，用 POSIX `ip`/`ifconfig` 读取后立即关闭；已连接且运行时可用时仍由托管 Node 执行 `os.networkInterfaces()`。添加主机表单的「高级」区域也可配置该功能，添加前读取网卡会用表单当前的 SSH 主机/用户/认证参数建立一次性连接（密码只用于本次探测、不落盘），添加成功后配置写入 `machine-config.json`。
+- **远程连接**（`machine-config.json` 的 `remoteConnection`，SSH 与 WSL 主机）：开启后把托管 DSH 的 `--host` 从 `127.0.0.1` 改为所选远端网卡的一个 IPv4 或 IPv6 地址、`--port` 改为配置端口（留空默认 `3080`），可选对外地址（IPv4/IPv6/域名）不同时追加 `--public-url http://<对外地址>:<端口>` 与对应 `--trusted-host`（IPv6 使用 `[地址]:端口`）；本地访问仍走 SSH 隧道，但远端目标改为绑定地址，并保留本地隧道的 `127.0.0.1:<localPort>` 信任项。启动目标记录在 `run/remote.json` 的 `remoteConnection`，变化会触发运行时重启。该功能为明文 HTTP，无 TLS/反向代理，默认关闭。WSL 下由于 Windows 到 WSL 的本地转发只覆盖回环，非回环目标通过分发版内的一次性 TCP 中继（监听 WSL 回环随机端口，转发到所选 IP:端口）访问，随隧道复用和关闭生命周期释放。读取网卡时若当前没有活动连接则临时建立 SSH/WSL transport，用 POSIX `ip`/`ifconfig` 读取后立即关闭；已连接且运行时可用时仍由托管 Node 执行 `os.networkInterfaces()`。添加主机表单的「高级」区域也可配置该功能，添加前读取网卡会用表单当前的 SSH 主机/用户/认证参数建立一次性连接（密码只用于本次探测、不落盘），添加成功后配置写入 `machine-config.json`。
 - 以分离会话方式启动（`setsid` + stdio 重定向到 `logs/runtime.log`），通过 SSH exec 读取日志/输出直到出现形如 `dsh web: http://127.0.0.1:<remotePort>/?token=<launchToken>` 的启动行（冷启动超时如 180s）；解析 `remotePort` 与 token。
 - 原子写 `run/remote.json`（`0600`）：`{ pid, version, remotePort, localPort, launchUrl, startedAt, owner, container, proxyPort?, npmRegistry?, envVars?, credentialMode? }`。token 不写本地日志、不出现在界面。
 - 健康检查：经隧道 `GET /`（带 token）应得 303 + `Set-Cookie`；随后 `POST /api/pluginManager/listBundles` 验证 API 可用。

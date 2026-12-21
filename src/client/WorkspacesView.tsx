@@ -15,7 +15,7 @@ import type {
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
 import { DEFAULT_CREDENTIAL_MODE, DEFAULT_REMOTE_CONNECTION_PORT } from '../shared/types'
-import { remoteConnectionOrigin } from '../shared/remote-connection'
+import { formatAuthority, remoteConnectionOrigin } from '../shared/remote-connection'
 import { useI18n, type I18nKey } from './i18n'
 
 const STATE_KEY: Record<MachineState, I18nKey> = {
@@ -339,7 +339,7 @@ function RemoteConnectionFields(props: {
     Number.isInteger(port) &&
     port >= 1 &&
     port <= 65535
-      ? `http://${previewHost}:${port}`
+      ? `http://${formatAuthority(previewHost, port)}`
       : undefined
 
   return (

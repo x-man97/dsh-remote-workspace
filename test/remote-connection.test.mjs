@@ -33,13 +33,22 @@ test('remote connection helpers resolve default port, public address and preview
     publicHost: 'dsh.lan',
   })
   assert.equal(remoteConnectionOrigin({ ...base, port: 8080, publicHost: 'dsh.lan' }), 'http://dsh.lan:8080')
+  assert.deepEqual(effectiveRemoteConnection({ enabled: true, bindHost: '[fd00::10]' }), {
+    bindHost: 'fd00::10',
+    port: 3080,
+  })
+  assert.equal(remoteConnectionOrigin({ enabled: true, bindHost: 'fd00::10' }), 'http://[fd00::10]:3080')
+  assert.equal(
+    remoteConnectionOrigin({ enabled: true, bindHost: 'fd00::10', publicHost: '2001:db8::5', port: 8443 }),
+    'http://[2001:db8::5]:8443',
+  )
   // A public host equal to the bind address is omitted so DSH advertises the bind address directly.
   assert.equal(effectiveRemoteConnection({ ...base, publicHost: '192.168.1.10' }).publicHost, undefined)
   assert.equal(effectiveRemoteConnection({ ...base, enabled: false }), undefined)
   assert.equal(effectiveRemoteConnection({ enabled: true }), undefined)
 })
 
-test('normalizeRemoteConnectionInput accepts only usable non-loopback IPv4 bind addresses', () => {
+test('normalizeRemoteConnectionInput accepts only usable non-loopback IPv4 and IPv6 bind addresses', () => {
   assert.deepEqual(
     normalizeRemoteConnectionInput({
       enabled: true,
@@ -51,9 +60,22 @@ test('normalizeRemoteConnectionInput accepts only usable non-loopback IPv4 bind 
   )
   assert.deepEqual(normalizeRemoteConnectionInput({ enabled: false, bindHost: 'bad' }), { ok: true })
   assert.deepEqual(normalizeRemoteConnectionInput(null), { ok: true })
+  assert.deepEqual(
+    normalizeRemoteConnectionInput({
+      enabled: true,
+      bindHost: '[fd00::10]',
+      publicHost: '[2001:db8::5]',
+      port: 3081,
+    }),
+    { ok: true, value: { enabled: true, bindHost: 'fd00::10', publicHost: '2001:db8::5', port: 3081 } },
+  )
   assert.equal(normalizeRemoteConnectionInput({ enabled: true }).error, 'bindRequired')
   assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: '127.0.0.1' }).error, 'bindLoopback')
+  assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: '::1' }).error, 'bindLoopback')
   assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: '0.0.0.0' }).error, 'bindInvalid')
+  assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: '::' }).error, 'bindInvalid')
+  assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: 'fe80::1' }).error, 'bindInvalid')
+  assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: 'ff02::1' }).error, 'bindInvalid')
   assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: '169.254.1.5' }).error, 'bindInvalid')
   assert.equal(normalizeRemoteConnectionInput({ enabled: true, bindHost: 'dsh.lan' }).error, 'bindInvalid')
   assert.equal(
@@ -62,6 +84,10 @@ test('normalizeRemoteConnectionInput accepts only usable non-loopback IPv4 bind 
   )
   assert.equal(
     normalizeRemoteConnectionInput({ enabled: true, bindHost: '192.168.1.10', publicHost: 'localhost' }).error,
+    'publicInvalid',
+  )
+  assert.equal(
+    normalizeRemoteConnectionInput({ enabled: true, bindHost: '192.168.1.10', publicHost: '::1' }).error,
     'publicInvalid',
   )
   assert.equal(
@@ -80,6 +106,9 @@ test('parseRemoteNetworkAddresses filters unusable entries, deduplicates and sor
           { name: 'lo', address: '127.0.0.1' },
           { name: 'link', address: '169.254.2.3' },
           { name: 'eth0', address: '192.168.1.10' },
+          { name: 'eth0', address: 'fd00::10' },
+          { name: 'link6', address: 'fe80::1' },
+          { name: 'loop6', address: '::1' },
           { name: 'dup', address: '10.0.0.5' },
           { name: 'bad', address: 'not-an-ip' },
         ])}`,
@@ -88,6 +117,7 @@ test('parseRemoteNetworkAddresses filters unusable entries, deduplicates and sor
     [
       { name: 'eth1', address: '10.0.0.5' },
       { name: 'eth0', address: '192.168.1.10' },
+      { name: 'eth0', address: 'fd00::10' },
     ],
   )
   assert.equal(parseRemoteNetworkAddresses('no marker'), undefined)
@@ -106,6 +136,8 @@ test('parseRemoteNetworkAddressesText handles Linux ip -o and macOS/Linux ifconf
         '1: lo    inet 127.0.0.1/8 scope host lo',
         '1: lo    inet 10.255.255.254/32 scope global lo',
         '2: eth0    inet 192.168.1.10/24 brd 192.168.1.255 scope global eth0',
+        '2: eth0    inet6 fd00::10/64 scope global',
+        '2: eth0    inet6 fe80::10/64 scope link',
         '3: tailscale0    inet 100.64.0.5/32 scope global tailscale0',
         '4: eth1    inet 169.254.2.3/16 scope link eth1',
       ].join('\n'),
@@ -113,6 +145,7 @@ test('parseRemoteNetworkAddressesText handles Linux ip -o and macOS/Linux ifconf
     [
       { name: 'tailscale0', address: '100.64.0.5' },
       { name: 'eth0', address: '192.168.1.10' },
+      { name: 'eth0', address: 'fd00::10' },
     ],
   )
   assert.deepEqual(
@@ -120,12 +153,16 @@ test('parseRemoteNetworkAddressesText handles Linux ip -o and macOS/Linux ifconf
       [
         'en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500',
         '\tinet 192.168.31.61 netmask 0xffffff00 broadcast 192.168.31.255',
+        '\tinet6 2001:db8::5 prefixlen 64 autoconf',
         '\tinet6 fe80::1%en0 prefixlen 64 scopeid 0x4',
         'lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384',
         '\tinet 127.0.0.1 netmask 0xff000000',
       ].join('\n'),
     ),
-    [{ name: 'en0', address: '192.168.31.61' }],
+    [
+      { name: 'en0', address: '192.168.31.61' },
+      { name: 'en0', address: '2001:db8::5' },
+    ],
   )
 })
 
@@ -153,6 +190,22 @@ test('start script binds the selected interface and advertises the optional publ
   assert.match(
     publicHost,
     /--host 192\.168\.1\.10 --port 3081 --no-open --public-url 'http:\/\/dsh\.lan:3081' --trusted-host 127\.0\.0\.1:50123 dsh\.lan:3081/,
+  )
+
+  const ipv6 = buildSshStartScript({
+    ...base,
+    remoteConnection: { bindHost: 'fd00::10', port: 3080 },
+  })
+  assert.match(ipv6, /--host fd00::10 --port 3080 --no-open --trusted-host 127\.0\.0\.1:50123/)
+  assert.doesNotMatch(ipv6, /--public-url/)
+
+  const ipv6PublicHost = buildSshStartScript({
+    ...base,
+    remoteConnection: { bindHost: 'fd00::10', port: 3081, publicHost: '2001:db8::5' },
+  })
+  assert.match(
+    ipv6PublicHost,
+    /--host fd00::10 --port 3081 --no-open --public-url 'http:\/\/\[2001:db8::5\]:3081' --trusted-host 127\.0\.0\.1:50123 \[2001:db8::5\]:3081/,
   )
 })
 
@@ -334,7 +387,7 @@ test('reading interfaces while disconnected opens one temporary SSH transport an
         kind: 'ssh',
         isClosed: false,
         async runCommand(command) {
-          assert.match(command, /ip -4 -o addr show scope global/)
+          assert.match(command, /ip -o addr show scope global/)
           return {
             code: 0,
             stdout: '2: eth0    inet 192.168.1.10/24 brd 192.168.1.255 scope global eth0\n',

@@ -81,17 +81,17 @@ export const zh = {
   'config.remoteConnection.warning':
     '明文暴露远端 DSH，仅用于可信局域网或 Tailscale。',
   'config.remoteConnection.bindHost': '远端绑定地址',
-  'config.remoteConnection.bindHostPlaceholder': '选择远端 IPv4 地址',
-  'config.remoteConnection.bindHostHint': '来自远端非回环 IPv4；本地标签仍走隧道。',
+  'config.remoteConnection.bindHostPlaceholder': '选择远端 IPv4 / IPv6 地址',
+  'config.remoteConnection.bindHostHint': '来自远端非回环 IP；本地标签仍走隧道。',
   'config.remoteConnection.addressesLoading': '正在读取远端网卡…',
   'config.remoteConnection.addressesEmpty':
-    '未读到网卡；确认连接可用后重试，或手动填写 IPv4。',
+    '未读到网卡；确认连接可用后重试，或手动填写 IP。',
   'config.remoteConnection.refreshAddresses': '读取网卡',
   'config.remoteConnection.currentAddress': '当前值（{address}）',
   'config.remoteConnection.publicHost': '对外地址（可选）',
   'config.remoteConnection.publicHostPlaceholder': '留空使用绑定地址',
   'config.remoteConnection.publicHostHint':
-    '仅主机名或 IPv4；不含协议、端口和路径。',
+    '仅主机名或 IP；不含协议、端口和路径。',
   'config.remoteConnection.port': '对外端口（可选）',
   'config.remoteConnection.portPlaceholder': '留空默认 3080',
   'config.remoteConnection.portHint': '留空默认 3080。',
