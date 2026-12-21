@@ -24,7 +24,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 1. Install the plugin in your local DSH profile (see [Installation](#installation-local-dsh)).
 2. Open **Remote Workspace** in the sidebar. Hosts from `~/.ssh/config` are listed automatically, and manual SSH hosts can be added; on Windows, WSL distributions are listed automatically too.
 3. Optionally open **Configure...** on a host: SSH connection fields and write-only password, npm network config, npm registry mirror, Node download source mirror, and model credential source.
-4. Click **Connect** — an in-flight connection can be aborted from the host card. Once connected, the remote window opens automatically (overlay tab on Desktop, new browser tab on Web subject to popup blocking), and workspaces already present on the remote DSH are listed on the card.
+4. Click **Connect** — an in-flight connection can be aborted from the host card. Once connected from a host card, the remote window opens automatically (overlay tab on Desktop, new browser tab on Web subject to popup blocking), and workspaces already present on the remote DSH are listed on the card. Connecting from the **Remote Plugins** page only establishes the connection so its remote plugin list can load; it does not open a remote window or tab.
 5. Switch to the **Remote Plugins** tab to install local plugins to the remote, sync config/data, or uninstall; every change goes through a Plan preview before it is applied.
 6. From the local conversation, type `/remote-workspace` (or ask the agent to use the `remote_*` tools) to list hosts, open remote windows, or plan/apply remote plugin changes.
 
@@ -56,6 +56,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 
 **Remote Plugins page**
 
+- Connecting from this page only establishes the tunnel and loads remote plugin status; it does not automatically open a remote tab or browser window.
 - Lists locally installed plugins with remote status (not installed / installed / version mismatch / disabled / error / remote-only); supports install/update/reinstall to remote, sync config/data, uninstall, "install all missing", and batch install/uninstall.
 - Installation uses **npm install** instead of packing/uploading: builds `name@version` from the local version (git/tarball sources pass through as-is) and runs remote `pluginManager/inspect` + `installBundle` against the registry; `link:`/`file:` dev plugins cannot be installed remotely via npm and are flagged in the preview.
 - When pnpm build-script approval blocks an install, offers "approve build scripts and retry"; on `restart-required`, restarts the remote runtime and reconnects automatically.
@@ -211,7 +212,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 1. 在本地 DSH profile 中安装插件（见[安装](#安装本地-dsh)）。
 2. 打开侧栏的 **远程工作区**：`~/.ssh/config` 中的主机自动列出，也可手动添加 SSH 主机；Windows 下自动列出 WSL 分发版。
 3. 可选：在主机卡片点「配置...」，设置 SSH 连接参数与只写密码、npm 网络配置、npm 镜像源、Node 下载源镜像、模型凭据来源。
-4. 点击「连接」——连接过程中可随时用主机卡片的「中断」按钮中止；连接完成后自动打开远端窗口（桌面端为浮层标签页，Web 端为新浏览器标签页、受弹窗拦截影响），卡片上会列出远端 DSH 已有的工作区。
+4. 点击主机卡片的「连接」——连接过程中可随时用主机卡片的「中断」按钮中止；连接完成后自动打开远端窗口（桌面端为浮层标签页，Web 端为新浏览器标签页、受弹窗拦截影响），卡片上会列出远端 DSH 已有的工作区。在「远程插件」页点击「连接」只建立连接以加载远端插件列表，不会自动打开远端窗口或标签页。
 5. 切到 **远程插件** 页签，可把本地插件安装到远端、同步配置/数据或卸载；所有变更先经过 Plan 预览再执行。
 6. 在本地对话中输入 `/remote-workspace`（或让 agent 调用 `remote_*` 工具），即可列出主机、打开远端窗口或生成/执行远端插件计划。
 
@@ -243,6 +244,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 
 **远程插件页**
 
+- 在本页点击「连接」只建立连接并加载远端插件状态，不会自动打开远端标签页或浏览器窗口。
 - 列出本地已安装插件及远端状态（未安装 / 已安装 / 版本不一致 / 已停用 / 异常 / 仅远端）；支持安装/更新/重装到远端、同步配置/数据、卸载、「安装全部缺失」、批量安装/卸载。
 - 安装采用 **npm 安装**（不打包上传）：按本地版本生成 `name@version`（git/tarball 源透传原 spec），远端 `pluginManager/inspect` + `installBundle` 从 registry 安装；`link:`/`file:` 本地开发插件不支持远端 npm 安装并在预览中提示。
 - 被 pnpm 构建脚本审批拦截时给出「批准构建脚本并重试」；`restart-required` 时自动重启远端运行时并重建连接。

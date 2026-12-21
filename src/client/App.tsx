@@ -66,6 +66,12 @@ export function App(): ReactElement {
     [view],
   )
 
+  // The Remote Plugins page only needs the connection to read/write remote plugins;
+  // it must not pop open a remote window or tab as a side effect of connecting.
+  const onConnectFromPlugins = useCallback((machineId: string) => {
+    connectMachineInBackground(machineId)
+  }, [])
+
   const onDisconnect = useCallback(
     (machineId: string) => {
       void disconnectMachine(machineId)
@@ -258,7 +264,7 @@ export function App(): ReactElement {
           onRefresh={() => {
             void refresh()
           }}
-          onConnect={onConnect}
+          onConnect={onConnectFromPlugins}
           onApply={applyPlugins}
           onToast={shellToast}
         />
