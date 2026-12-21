@@ -263,8 +263,6 @@ export const zh = {
     '注入本机 API Key，并同步第三方模型与默认模型；不支持账号登录。',
   'settings.credentials.hint.localProxy':
     '经本机代理注入 DeepSeek/第三方模型凭据，支持账号登录，密钥不出本机。',
-  'settings.credentials.accountUnsupported':
-    '仅支持 API Key；账号登录请用本地凭据代理。',
   'settings.credentials.warn.remoteNative':
     '凭据保存在远端，建议使用可限额、可轮换的专用 Key。',
   'settings.credentials.warn.localEnv':
@@ -272,7 +270,7 @@ export const zh = {
   'settings.credentials.warn.localProxy':
     '连接期间远端可借用本机模型额度，仅用于可信主机。',
   'settings.credentials.accountNeedsProxy':
-    '{provider}：仅检测到账号登录，请改用本地凭据代理。',
+    '{provider} 账号：此模式不支持。',
   'settings.credentials.statusLoading': '正在检查本机凭据…',
   'settings.credentials.available': '{provider}：可用（来源：{source}）',
   'settings.credentials.unavailable':

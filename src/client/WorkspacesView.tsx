@@ -240,9 +240,6 @@ function MachineOptionsFields(props: {
         )}
         <span className="drw-hint">{t(CREDENTIAL_HINT_KEY[value.credentialMode])}</span>
         <span className="drw-warnish">{t(CREDENTIAL_WARN_KEY[value.credentialMode])}</span>
-        {value.credentialMode === 'local-env' && (
-          <span className="drw-warnish">{t('settings.credentials.accountUnsupported')}</span>
-        )}
       </div>
 
       <div className="drw-panel-title" style={{ marginTop: 14 }}>

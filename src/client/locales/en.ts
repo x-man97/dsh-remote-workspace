@@ -267,8 +267,6 @@ export const en: Record<keyof typeof zh, string> = {
     'Inject local API keys and sync third-party/default models; no account sign-in.',
   'settings.credentials.hint.localProxy':
     'Use local DeepSeek/third-party credentials via the local proxy; account sign-in supported; keys stay local.',
-  'settings.credentials.accountUnsupported':
-    'API key only; use Local credential proxy for account sign-in.',
   'settings.credentials.warn.remoteNative':
     'Stored on the remote; prefer a limited, rotatable dedicated key.',
   'settings.credentials.warn.localEnv':
@@ -276,7 +274,7 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.credentials.warn.localProxy':
     'Remote processes can use local model quota while connected; trusted hosts only.',
   'settings.credentials.accountNeedsProxy':
-    '{provider}: only account sign-in found; use Local credential proxy.',
+    '{provider} account: not supported in this mode.',
   'settings.credentials.statusLoading': 'Checking local credential…',
   'settings.credentials.available': '{provider}: available ({source})',
   'settings.credentials.unavailable':
