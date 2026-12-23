@@ -324,6 +324,7 @@ export const en: Record<keyof typeof zh, string> = {
   'remoteWindow.renderTimeout': 'Timed out waiting for the remote UI to render; click Refresh to retry',
   'remoteWindow.loadError': 'Failed to load remote UI: {detail}',
   'remoteWindow.retry': 'Retry Load',
+  'remoteWindow.linkOpenFailed': 'Failed to open the link: {message}',
 
   'shell.watchFailed': 'Failed to read operation progress: {message}',
   'shell.waitTimeout': 'Timed out waiting for the operation to finish',

@@ -76,11 +76,13 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function desktopBridge(): {
+export interface DesktopBrowserBridge {
   acquire?: (workspace: string) => Promise<{ lease?: string; partition?: string }>
   release?: (lease: string) => Promise<unknown>
   onOpenRequested?: (lease: string, listener: (url: string) => void) => unknown
-} | undefined {
+}
+
+export function desktopBrowserBridge(): DesktopBrowserBridge | undefined {
   if (typeof window === 'undefined') return undefined
   const bridge = (window as unknown as { dshDesktop?: { browser?: unknown } }).dshDesktop?.browser
   return bridge !== null && typeof bridge === 'object' ? (bridge as never) : undefined
@@ -344,7 +346,7 @@ export function reloadTab(machineId: string): void {
 export async function closeRemoteTab(tabId: string): Promise<void> {
   const tab = state.tabs.find((item) => item.id === tabId)
   if (tab === undefined) return
-  const bridge = desktopBridge()
+  const bridge = desktopBrowserBridge()
   if (tab.lease !== undefined && typeof bridge?.release === 'function') {
     try {
       await bridge.release(tab.lease)
@@ -414,7 +416,7 @@ let uiEventsCursor = 0
 let uiEventsAbort: AbortController | undefined
 
 async function showOverlayRemoteUrl(machine: { id: string; name: string }, url: string): Promise<void> {
-  const bridge = desktopBridge()
+  const bridge = desktopBrowserBridge()
   const existing = state.tabs.find((item) => item.machineId === machine.id)
   if (existing !== undefined) {
     patchWith((s) => ({
@@ -445,7 +447,7 @@ async function showOverlayRemoteUrl(machine: { id: string; name: string }, url: 
 }
 
 async function handleOpenRemotePayload(payload: UiOpenRemotePayload): Promise<void> {
-  const bridge = desktopBridge()
+  const bridge = desktopBrowserBridge()
   const useOverlay =
     (payload.windowMode === 'auto' || payload.windowMode === 'overlay') &&
     bridge !== undefined &&
@@ -528,7 +530,7 @@ export async function openRemote(
   machine: MachineInfo & { status?: MachineStatus },
   windowMode: WindowMode,
 ): Promise<void> {
-  const bridge = desktopBridge()
+  const bridge = desktopBrowserBridge()
   const useOverlay = (windowMode === 'auto' || windowMode === 'overlay') && bridge !== undefined && typeof bridge.acquire === 'function'
 
   // Browser mode: reserve the new tab synchronously inside the click gesture so popup blockers

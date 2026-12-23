@@ -1,8 +1,9 @@
 import { createElement, useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
 
+import { subscribeRemoteWindowOpen } from '../shared/remoteLinks'
 import { t, useI18n } from './i18n'
 import { GuestBridge } from './remoteBridge'
-import { shellToast } from './shell'
+import { desktopBrowserBridge, shellToast } from './shell'
 
 export interface RemoteTab {
   id: string
@@ -118,6 +119,31 @@ function RemoteWebview(props: {
       bridge.handleConsole(args)
     }
     el.addEventListener('console-message', onConsole as EventListener)
+    // The desktop shell forwards window.open / target=_blank from a leased remote webview
+    // here (it always denies the native Electron window). Nothing used to subscribe, so
+    // clicking a Markdown link that opens a new window silently did nothing.
+    const browserBridge = desktopBrowserBridge()
+    const notifyLinkError = (error: unknown): void => {
+      if (disposed) return
+      shellToast(
+        t('remoteWindow.linkOpenFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+    const stopOpenRequested = subscribeRemoteWindowOpen(browserBridge, props.tab.lease, props.tab.url, {
+      navigate: (url) => {
+        el.loadURL(url).catch(notifyLinkError)
+      },
+      openExternal: (url) => {
+        try {
+          // The local main window's window-open handler hands HTTP(S) URLs to the system browser.
+          window.open(url, '_blank', 'noopener')
+        } catch (error) {
+          notifyLinkError(error)
+        }
+      },
+    })
     const stopProbe = (): void => {
       if (probeTimer !== undefined) {
         window.clearInterval(probeTimer)
@@ -200,6 +226,7 @@ function RemoteWebview(props: {
       el.removeEventListener('dom-ready', onDomReady)
       el.removeEventListener('did-fail-load', onFail as EventListener)
       el.removeEventListener('console-message', onConsole as EventListener)
+      stopOpenRequested()
       bridge.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

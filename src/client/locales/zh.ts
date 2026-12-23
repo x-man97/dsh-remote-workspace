@@ -320,6 +320,7 @@ export const zh = {
   'remoteWindow.renderTimeout': '等待远端界面渲染超时，请点击刷新重试',
   'remoteWindow.loadError': '远端界面加载失败：{detail}',
   'remoteWindow.retry': '重试加载',
+  'remoteWindow.linkOpenFailed': '打开链接失败：{message}',
 
   'shell.watchFailed': '读取操作进度失败：{message}',
   'shell.waitTimeout': '等待操作完成超时',
