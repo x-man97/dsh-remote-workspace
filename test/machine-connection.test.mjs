@@ -131,6 +131,40 @@ test('per-machine node download mirror is validated, persisted and clearable', a
   }
 })
 
+test('per-machine keep-running-runtime option is validated, persisted and clearable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'drw-conn-keep-running-'))
+  const t = createTranslator('en')
+  try {
+    await mkdir(join(root, 'profile'), { recursive: true })
+    await mkdir(join(root, 'home'), { recursive: true })
+    const service = serviceFor(root)
+    const created = service.addManualMachine(
+      { host: '10.0.0.12', port: 22, user: 'grace', keepRunningRuntime: true },
+      t,
+    )
+    assert.equal(created.keepRunningRuntime, true)
+    assert.equal(serviceFor(root).listMachines().find((item) => item.id === created.id)?.keepRunningRuntime, true)
+    const defaulted = service.addManualMachine({ host: '10.0.0.14', port: 22, user: 'ivan' }, t)
+    assert.equal(defaulted.keepRunningRuntime, undefined, 'keepRunningRuntime is off by default')
+
+    assert.throws(
+      () => service.addManualMachine({ host: '10.0.0.13', port: 22, user: 'heidi', keepRunningRuntime: 'yes' }, t),
+      /true or false/,
+    )
+    assert.throws(() => service.setMachineConfig(created.id, { keepRunningRuntime: 1 }, t), /true or false/)
+
+    const cleared = service.setMachineConfig(created.id, { keepRunningRuntime: false }, t)
+    assert.equal(cleared.keepRunningRuntime, undefined)
+    const configs = JSON.parse(
+      await readFile(join(root, 'profile', 'data', 'dsh-remote-workspace', 'machine-config.json'), 'utf8'),
+    )
+    assert.equal(configs[created.id].keepRunningRuntime, undefined)
+    assert.equal(serviceFor(root).listMachines().find((item) => item.id === created.id)?.keepRunningRuntime, undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('per-machine custom environment variables are validated, persisted and clearable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'drw-conn-env-'))
   const t = createTranslator('en')

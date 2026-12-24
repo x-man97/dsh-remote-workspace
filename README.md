@@ -42,13 +42,14 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
   - **Custom environment variables** (optional key/value pairs, e.g. `NODE_OPTIONS=--report-exclude-network`): injected only into the remote DSH runtime launch; plugin-managed credential, proxy and npm registry variables take precedence; changes restart the remote runtime on the next connect;
   - **Model credential source**: `local-proxy` (default), `local-env`, `remote-native`, with live availability/source status of local credentials (never echoes secrets).
   - **Remote connection (optional, SSH and WSL hosts)**: enables DSH Web's native remote connection by binding the managed remote DSH to a selected remote NIC IPv4 or IPv6 address (one address per host). An optional public address (IPv4/IPv6 or hostname) and port (default `3080`) set `--public-url`/`--trusted-host` when the public address differs from the bind address; IPv6 authorities are bracketed (`[addr]:port`). This is plain HTTP without TLS or a reverse proxy — use it only on a trusted LAN or Tailscale. Local remote tabs still go through the SSH tunnel (for WSL, through an in-distro TCP relay to the selected bind address); changes take effect on the next (re)connect. The host card shows the resulting remote URL. Reading interfaces while disconnected briefly opens an SSH connection and closes it after the probe. The same section is available in the Add Host form under Advanced; its Read interfaces action uses the entered SSH fields for a one-shot probe and does not save them.
+  - **Keep running runtime (optional, off by default)**: when enabled, connecting to a host whose managed remote runtime is still alive attaches to that instance as-is instead of stopping/restarting it, even if host settings or the runtime version differ. The connection uses the instance's recorded tunnel port and re-establishes the proxy/credential reverse ports it was started with. Settings that need a restart (credential source, network proxy, environment variables, remote connection, runtime version) take effect only after the runtime is stopped explicitly and the next connection is made. The option is also available in the Add Host form under Advanced.
 - Operation steps and live logs are shown in the Operation Logs tab.
 
 **Remote runtime (isolated managed root, VS Code Server style)**
 
 - Everything lives under `~/.dsh-remote-workspace/` on the remote: `runtime/` (Node + `@deepseek-ai/dsh` + pnpm), `home/` (dedicated `DSH_HOME` with managed profile `remote`), `agents/`, `run/`, `logs/`, `uploads/`, `backups/`. The remote native `~/.dsh` is never read or written.
 - If the remote has no compatible Node, Node 24.22.3 is downloaded automatically (built-in sources: nodejs.org, then npmmirror; a per-host Node download source mirror replaces them), then DSH matching the local version is installed via npm and the managed profile is initialized from the `web` template on first connect.
-- Runtime installation and plugin installation share the per-host npm network config: **remote direct** accesses the internet from the remote; **tunnel to local network** exposes a local HTTP/CONNECT proxy through a reverse tunnel (SSH reverse port forwarding; a Node relay inside the distro for WSL) so Node/DSH downloads and pnpm installs use the local network. Optional npm registry and Node download mirrors apply as described above. Changing these settings restarts the remote runtime on the next connect to apply them.
+- Runtime installation and plugin installation share the per-host npm network config: **remote direct** accesses the internet from the remote; **tunnel to local network** exposes a local HTTP/CONNECT proxy through a reverse tunnel (SSH reverse port forwarding; a Node relay inside the distro for WSL) so Node/DSH downloads and pnpm installs use the local network. Optional npm registry and Node download mirrors apply as described above. Changing these settings restarts the remote runtime on the next connect to apply them, unless the host enables "Keep running runtime".
 
 **Local rendering & window modes**
 
@@ -76,7 +77,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
   - `remote-native`: uses the remote managed home's own credentials (configure under Models in the remote window).
 - Third-party model providers (`llm-pi-ai` providers from the local DSH Models page) follow the credential mode: `local-proxy` forwards them through `/providers/<id>` with per-protocol real keys (Bearer for OpenAI-compatible, `x-api-key` for Anthropic, `x-goog-api-key` for Gemini) so keys and local-network gateways stay on this machine; `local-env` injects their configs and passes keys via the launch env. The proxy uses the provider's explicit `baseURL`, or for a built-in DSH catalog route the fixed default endpoint from the local `llm.listConfigurableProviders()` directory (for example `qwen-token-plan-individual-cn` needs no `baseURL` in the profile). It also mirrors the credential header chosen by the remote DSH, so built-in routes may omit `api` as well. Providers with neither an explicit nor a fixed catalog endpoint (for example deployment- or environment-templated endpoints) still cannot be proxied and are skipped with a log note. Switching back to `remote-native` restores the remote profile's own entries.
 - Default model sync: in `local-env` / `local-proxy` modes the local `agent-default-model` selection (provider, model, `reasoningEffort`) is mirrored into the remote managed profile; the `deepseek-account` route is mapped to `deepseek-official` (the route that carries the injected credential). Switching back to `remote-native` restores the remote's own selection.
-- Switching the credential mode restarts the remote runtime on the next connect to apply it.
+- Switching the credential mode restarts the remote runtime on the next connect to apply it (unless "Keep running runtime" is enabled).
 
 **WSL remotes (Windows host)**
 
@@ -231,13 +232,14 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
   - **自定义环境变量**（可选键→值，如 `NODE_OPTIONS=--report-exclude-network`）：仅注入远端 DSH 运行时启动环境，插件管理的凭据/代理/npm 源变量优先；修改后下次连接自动重启远端运行时生效；
   - **模型凭据来源**：`local-proxy`（默认）/ `local-env` / `remote-native`，并实时显示本机凭据是否可用及来源（不回显密钥）。
   - **远程连接（可选，SSH 与 WSL 主机）**：把托管远端 DSH 绑定到所选的远端网卡 IPv4 或 IPv6 地址（每台主机一个地址），从而开启 DSH Web 原生远程连接。可填写对外地址（IPv4/IPv6 或域名）与对外端口（默认 `3080`）；对外地址与绑定地址不同时自动设置 `--public-url`/`--trusted-host`，IPv6 地址会自动写成 `[地址]:端口`。仅明文 HTTP，不使用 TLS 或反向代理，请只在可信局域网或 Tailscale 中使用。本地远端标签仍经 SSH 隧道访问（WSL 经分发版内的 TCP 中继转发到所选绑定地址），修改后需重新连接生效。主机卡片会显示生成的远程连接地址。未连接时读取网卡会临时建立一次连接，读取完成后立即关闭。添加主机表单的「高级」区域也包含同一套远程连接配置；添加前点击「读取网卡」会用当前填写的 SSH 参数临时探测，不保存这些参数。
+  - **连接时保留运行中运行时（可选，默认关闭）**：开启后，连接时若托管远端运行时仍在运行，会直接连接到该实例，不因主机配置或运行时版本不同而停止/重启它。连接沿用该实例记录的本地隧道端口，并按它启动时的设置重建网络代理/本地凭据代理的反向端口。需要重启才能生效的改动（凭据来源、网络代理、环境变量、远程连接、运行时版本）需先手动停止远端运行时，下次连接才会生效。添加主机表单的「高级」区域同样提供该选项。
 - 操作步骤与实时日志在「操作日志」页签展示。
 
 **远端运行时（隔离托管根，对标 VS Code Server）**
 
 - 全部落在远端 `~/.dsh-remote-workspace/`：`runtime/`（Node + `@deepseek-ai/dsh` + pnpm）、`home/`（独立 `DSH_HOME` 与托管 profile `remote`）、`agents/`、`run/`、`logs/`、`uploads/`、`backups/`；不读写远端原生 `~/.dsh`。
 - 远端无兼容 Node 时自动下载 Node 24.22.3（内置源 nodejs.org → npmmirror 回退；配置了 Node 下载源镜像则用镜像），再用 npm 安装与本地版本一致的 DSH；首次连接自动用 `web` 模板初始化托管 profile。
-- 运行时安装与插件安装共用主机级 npm 网络配置：**远端直装**——远端直接访问外网；**隧道到本地网络**——本地起 HTTP/CONNECT 代理并经反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继）供下载 Node/DSH 与 pnpm 安装走本机网络。可选 npm 镜像源与 Node 下载源镜像如上。修改后下次连接自动重启远端运行时以应用。
+- 运行时安装与插件安装共用主机级 npm 网络配置：**远端直装**——远端直接访问外网；**隧道到本地网络**——本地起 HTTP/CONNECT 代理并经反向隧道（SSH 反向端口转发；WSL 下为分发版内 Node 中继）供下载 Node/DSH 与 pnpm 安装走本机网络。可选 npm 镜像源与 Node 下载源镜像如上。修改后下次连接自动重启远端运行时以应用；开启「连接时保留运行中运行时」的主机除外。
 
 **本地渲染与窗口形态**
 
@@ -265,7 +267,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
   - `remote-native`：使用远端托管 home 自己的凭据（在远端窗口 Models 中配置）。
 - 第三方模型提供商（本地 DSH 模型页配置的 `llm-pi-ai` 提供商）跟随凭据模式生效：`local-proxy` 经 `/providers/<id>` 转发并按协议注入真实密钥（OpenAI 兼容 Bearer、Anthropic `x-api-key`、Gemini `x-goog-api-key`），真实密钥与本地内网网关留在本机；`local-env` 注入其配置并通过启动环境变量传入密钥。代理优先使用提供商显式声明的 `baseURL`；内置 DSH 目录路由没有显式 `baseURL` 时，使用本地 `llm.listConfigurableProviders()` 目录给出的固定默认端点（例如 `qwen-token-plan-individual-cn` 无需在 profile 填写 `baseURL`），并按远端 DSH 实际发送的凭据请求头匹配协议，因此内置路由也可以省略 `api`。既没有显式地址也没有固定目录端点的提供商（例如按部署或环境变量拼接地址的端点）仍无法代理，会跳过并记录日志。切回 `remote-native` 恢复远端 profile 原有配置。
 - 默认模型同步：`local-env` / `local-proxy` 模式下把本地 `agent-default-model`（provider、model、`reasoningEffort`）镜像到远端托管 profile；账号路由 `deepseek-account` 映射为持有注入凭据的 `deepseek-official`；切回 `remote-native` 时恢复远端原有选择。
-- 切换凭据模式后下次连接自动重启远端运行时以应用。
+- 切换凭据模式后下次连接自动重启远端运行时以应用（开启「连接时保留运行中运行时」的主机除外）。
 
 **WSL 远端（Windows 本机）**
 

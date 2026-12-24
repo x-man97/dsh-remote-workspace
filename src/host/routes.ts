@@ -122,6 +122,7 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
               ? { credentialMode: body.credentialMode }
               : {}),
             ...(body.remoteConnection !== undefined ? { remoteConnection: body.remoteConnection } : {}),
+            ...(body.keepRunningRuntime !== undefined ? { keepRunningRuntime: body.keepRunningRuntime } : {}),
           },
           t,
         ),
@@ -177,6 +178,7 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
             ...(body.envVars !== undefined ? { envVars: body.envVars } : {}),
             ...(body.credentialMode !== undefined ? { credentialMode: body.credentialMode } : {}),
             ...(body.remoteConnection !== undefined ? { remoteConnection: body.remoteConnection } : {}),
+            ...(body.keepRunningRuntime !== undefined ? { keepRunningRuntime: body.keepRunningRuntime } : {}),
           },
           t,
         ),

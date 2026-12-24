@@ -315,6 +315,7 @@ export class RemoteWorkspaceService {
         ...(record?.envVars !== undefined && Object.keys(record.envVars).length > 0 ? { envVars: { ...record.envVars } } : {}),
         credentialMode,
         ...(record?.remoteConnection === undefined ? {} : { remoteConnection: { ...record.remoteConnection } }),
+        ...(record?.keepRunningRuntime === true ? { keepRunningRuntime: true } : {}),
       }
     }
     const result: MachineInfo[] = []
@@ -486,6 +487,7 @@ export class RemoteWorkspaceService {
       envVars?: Record<string, string>
       credentialMode?: CredentialMode
       remoteConnection?: unknown
+      keepRunningRuntime?: unknown
     },
     t: Translator,
   ): MachineInfo {
@@ -503,10 +505,18 @@ export class RemoteWorkspaceService {
       input.nodeMirror !== undefined ||
       input.envVars !== undefined ||
       input.credentialMode !== undefined ||
-      input.remoteConnection !== undefined
+      input.remoteConnection !== undefined ||
+      input.keepRunningRuntime !== undefined
     const nextConfig = hasConfigInput
       ? this.resolveMachineConfigPatch(
-          { installNetwork: 'direct', npmRegistry: '', nodeMirror: '', envVars: {}, credentialMode: DEFAULT_CREDENTIAL_MODE },
+          {
+            installNetwork: 'direct',
+            npmRegistry: '',
+            nodeMirror: '',
+            envVars: {},
+            credentialMode: DEFAULT_CREDENTIAL_MODE,
+            keepRunningRuntime: false,
+          },
           {
             ...(input.installNetwork === undefined ? {} : { installNetwork: input.installNetwork }),
             ...(input.npmRegistry === undefined ? {} : { npmRegistry: input.npmRegistry }),
@@ -514,6 +524,7 @@ export class RemoteWorkspaceService {
             ...(input.envVars === undefined ? {} : { envVars: input.envVars }),
             ...(input.credentialMode === undefined ? {} : { credentialMode: input.credentialMode }),
             ...(input.remoteConnection === undefined ? {} : { remoteConnection: input.remoteConnection }),
+            ...(input.keepRunningRuntime === undefined ? {} : { keepRunningRuntime: input.keepRunningRuntime }),
           },
           t,
         )
@@ -540,6 +551,7 @@ export class RemoteWorkspaceService {
         ...(Object.keys(nextConfig.envVars).length === 0 ? {} : { envVars: nextConfig.envVars }),
         credentialMode: nextConfig.credentialMode,
         ...(nextConfig.remoteConnection === undefined ? {} : { remoteConnection: nextConfig.remoteConnection }),
+        ...(nextConfig.keepRunningRuntime ? { keepRunningRuntime: true } : {}),
       }
       this.store.machineConfig.save(configs)
     }
@@ -871,6 +883,7 @@ export class RemoteWorkspaceService {
     envVars: Record<string, string>
     credentialMode: CredentialMode
     remoteConnection?: RemoteConnectionConfig
+    keepRunningRuntime: boolean
   } {
     const record = this.store.machineConfig.load()[machineId]
     const credentialMode: CredentialMode =
@@ -886,6 +899,7 @@ export class RemoteWorkspaceService {
       envVars: { ...(record?.envVars ?? {}) },
       credentialMode,
       ...(record?.remoteConnection === undefined ? {} : { remoteConnection: { ...record.remoteConnection } }),
+      keepRunningRuntime: record?.keepRunningRuntime === true,
     }
   }
 
@@ -897,6 +911,7 @@ export class RemoteWorkspaceService {
       envVars: Record<string, string>
       credentialMode: CredentialMode
       remoteConnection?: RemoteConnectionConfig
+      keepRunningRuntime: boolean
     },
     input: {
       installNetwork?: unknown
@@ -905,6 +920,7 @@ export class RemoteWorkspaceService {
       envVars?: unknown
       credentialMode?: unknown
       remoteConnection?: unknown
+      keepRunningRuntime?: unknown
     },
     t: Translator,
   ): {
@@ -914,6 +930,7 @@ export class RemoteWorkspaceService {
     envVars: Record<string, string>
     credentialMode: CredentialMode
     remoteConnection?: RemoteConnectionConfig
+    keepRunningRuntime: boolean
   } {
     let installNetwork: InstallNetwork = current.installNetwork
     if (input.installNetwork !== undefined) {
@@ -981,6 +998,13 @@ export class RemoteWorkspaceService {
       }
       remoteConnection = normalized.value
     }
+    let keepRunningRuntime = current.keepRunningRuntime
+    if (input.keepRunningRuntime !== undefined) {
+      if (typeof input.keepRunningRuntime !== 'boolean') {
+        throw new ServiceError('INVALID_KEEP_RUNNING_RUNTIME', t('error.keepRunningRuntimeNotBoolean'))
+      }
+      keepRunningRuntime = input.keepRunningRuntime
+    }
     return {
       installNetwork,
       npmRegistry,
@@ -988,6 +1012,7 @@ export class RemoteWorkspaceService {
       envVars,
       credentialMode,
       ...(remoteConnection === undefined ? {} : { remoteConnection }),
+      keepRunningRuntime,
     }
   }
 
@@ -1001,6 +1026,7 @@ export class RemoteWorkspaceService {
       envVars?: unknown
       credentialMode?: unknown
       remoteConnection?: unknown
+      keepRunningRuntime?: unknown
     },
     t: Translator,
   ): MachineInfo {
@@ -1014,6 +1040,7 @@ export class RemoteWorkspaceService {
       ...(Object.keys(next.envVars).length === 0 ? {} : { envVars: next.envVars }),
       credentialMode: next.credentialMode,
       ...(next.remoteConnection === undefined ? {} : { remoteConnection: next.remoteConnection }),
+      ...(next.keepRunningRuntime ? { keepRunningRuntime: true } : {}),
     }
     this.store.machineConfig.save(configs)
     return this.resolveMachine(machineId, t)
@@ -1145,6 +1172,13 @@ export class RemoteWorkspaceService {
     return port
   }
 
+  private saveLocalPort(machineId: string, port: number): void {
+    const ports = this.store.ports.load()
+    if (ports[machineId] === port) return
+    ports[machineId] = port
+    this.store.ports.save(ports)
+  }
+
   private async releaseLocalPort(machineId: string): Promise<void> {
     const ports = this.store.ports.load()
     if (ports[machineId] === undefined) return
@@ -1243,7 +1277,7 @@ export class RemoteWorkspaceService {
       if (!remoteHome.startsWith('/')) throw new Error(t('error.remoteHome', { output: remoteHome.slice(0, 120) }))
       session.remoteHome = remoteHome
       const dshVersion = settings.dshVersionOverride || this.paths.dshVersion
-      const rpaths = resolveRemotePaths(remoteHome, settings, dshVersion)
+      let rpaths = resolveRemotePaths(remoteHome, settings, dshVersion)
       const probe = await probeRemote(transport, t)
       throwIfAborted()
       op?.log(
@@ -1252,11 +1286,43 @@ export class RemoteWorkspaceService {
           : t('connect.log.envWithNode', { os: probe.os, arch: probe.arch, version: probe.systemNode.version }),
       )
 
+      // With the per-host keep-running option, look for this plugin's own live managed instance
+      // before preparing any runtime. A live instance is connected to as-is: no stop/restart.
+      let keptRun: RunInfo | undefined
+      let keepRunning = false
+      if (machineCfg.keepRunningRuntime) {
+        keptRun = await readRunInfo(transport, rpaths)
+        if (keptRun !== undefined && (await isPidAlive(transport, keptRun.pid))) {
+          keepRunning = true
+          // Connect with the runtime generation the process was actually started from.
+          if (keptRun.version !== '' && keptRun.version !== dshVersion) {
+            rpaths = resolveRemotePaths(remoteHome, settings, keptRun.version)
+          }
+        } else {
+          keptRun = undefined
+        }
+      }
+      throwIfAborted()
+      const keptCredentialMode: CredentialMode =
+        keptRun?.credentialMode === 'local-env' ||
+        keptRun?.credentialMode === 'local-proxy' ||
+        keptRun?.credentialMode === 'remote-native'
+          ? keptRun.credentialMode
+          : DEFAULT_CREDENTIAL_MODE
+      // A kept instance keeps its recorded startup environment, so prepare the reverse
+      // forwards it actually needs rather than the ones the current host config would use.
+      const prepareNetworkTunnel = keepRunning
+        ? keptRun!.proxyPort !== undefined
+        : machineCfg.installNetwork === 'tunnel'
+      const prepareCredentialProxy = keepRunning
+        ? keptCredentialMode === 'local-proxy'
+        : machineCfg.credentialMode === 'local-proxy'
+
       // WSL reverse tunnels are relayed by an in-distro Node helper; make sure it exists
       // before the network/credential steps establish their reverse forwards.
-      if (isWsl && (machineCfg.installNetwork === 'tunnel' || machineCfg.credentialMode === 'local-proxy')) {
+      if (isWsl && (prepareNetworkTunnel || prepareCredentialProxy)) {
         const relayNode = await ensureNode(transport, rpaths, probe, {
-          localDownload: machineCfg.installNetwork === 'tunnel' || !probe.hasCurl,
+          localDownload: prepareNetworkTunnel || !probe.hasCurl,
           ...(machineCfg.nodeMirror === '' ? {} : { nodeMirror: machineCfg.nodeMirror }),
           ...(op === undefined ? {} : { signal: op.signal }),
           log: (line) => op?.log(line),
@@ -1275,14 +1341,25 @@ export class RemoteWorkspaceService {
       session.installConfig = machineCfg
       let expectedProxyPort: number | undefined
       op?.step(stepNetwork ?? '', 'running')
-      if (machineCfg.installNetwork === 'tunnel') {
-        const proxyTunnel = new RemoteProxyTunnel(transport, this.getPreferredProxyPort(machineId), t)
+      if (prepareNetworkTunnel) {
+        const preferredProxyPort = keepRunning
+          ? keptRun!.proxyPort ?? 0
+          : this.getPreferredProxyPort(machineId)
+        const proxyTunnel = new RemoteProxyTunnel(transport, preferredProxyPort, t)
         expectedProxyPort = await proxyTunnel.start()
-        this.savePreferredProxyPort(machineId, expectedProxyPort)
+        if (!keepRunning || keptRun!.proxyPort === expectedProxyPort) {
+          this.savePreferredProxyPort(machineId, expectedProxyPort)
+        }
+        if (keepRunning && keptRun!.proxyPort !== undefined && keptRun!.proxyPort !== expectedProxyPort) {
+          op?.log(t('connect.log.keepRunningProxyPortUnavailable', { port: keptRun!.proxyPort }))
+        }
         session.proxyTunnel = proxyTunnel
         throwIfAborted()
         op?.log(t('connect.log.networkTunnel', { port: expectedProxyPort }))
         op?.step(stepNetwork ?? '', 'done', t('connect.detail.networkTunnel', { port: expectedProxyPort }))
+      } else if (keepRunning) {
+        op?.log(t('connect.log.keepRunningNetwork'))
+        op?.step(stepNetwork ?? '', 'done', t('connect.detail.networkKept'))
       } else {
         op?.log(t('connect.log.networkDirect'))
         op?.step(stepNetwork ?? '', 'done', t('network.direct'))
@@ -1293,13 +1370,13 @@ export class RemoteWorkspaceService {
         op?.log(t('connect.log.envVars', { names: Object.keys(machineCfg.envVars).join(', ') }))
       }
 
-      if (machineCfg.credentialMode === 'local-proxy') {
+      if (prepareCredentialProxy) {
         op?.step(stepCredential ?? '', 'running')
         const resolved = resolveLocalDeepSeekCredential(this.paths.localHome, this.deepSeekPreference())
         const proxyableProviders = localProviders.filter((provider) =>
           isProxyableModelProvider(provider, providerDefaultBaseUrls),
         )
-        if (resolved === undefined && proxyableProviders.length === 0) {
+        if (!keepRunning && resolved === undefined && proxyableProviders.length === 0) {
           throw new ServiceError('NO_LOCAL_CREDENTIAL', t('credential.error.missingLocal'))
         }
         credentialProxy = new LocalCredentialProxy(this.paths.localHome, t, this.paths.profileDir, {
@@ -1307,9 +1384,25 @@ export class RemoteWorkspaceService {
           providerDefaultBaseUrls,
         })
         await credentialProxy.start()
-        credentialForward = new ReverseForward(transport, this.getPreferredCredentialPort(machineId), t)
+        const preferredCredentialPort = keepRunning
+          ? keptRun!.credentialProxyPort ?? this.getPreferredCredentialPort(machineId)
+          : this.getPreferredCredentialPort(machineId)
+        credentialForward = new ReverseForward(transport, preferredCredentialPort, t)
         remoteCredentialPort = await credentialForward.start(credentialProxy.port)
-        this.savePreferredCredentialPort(machineId, remoteCredentialPort)
+        if (
+          !keepRunning ||
+          keptRun!.credentialProxyPort === undefined ||
+          keptRun!.credentialProxyPort === remoteCredentialPort
+        ) {
+          this.savePreferredCredentialPort(machineId, remoteCredentialPort)
+        }
+        if (
+          keepRunning &&
+          keptRun!.credentialProxyPort !== undefined &&
+          keptRun!.credentialProxyPort !== remoteCredentialPort
+        ) {
+          op?.log(t('connect.log.keepRunningCredentialPortUnavailable', { port: keptRun!.credentialProxyPort }))
+        }
         session.credentialProxy = credentialProxy
         session.credentialForward = credentialForward
         throwIfAborted()
@@ -1322,6 +1415,8 @@ export class RemoteWorkspaceService {
           'done',
           t('connect.detail.credentialProxy', { port: remoteCredentialPort }),
         )
+      } else if (stepCredential !== undefined) {
+        op?.step(stepCredential, 'done', t('connect.detail.credentialKept'))
       }
 
       op?.step(stepProvision ?? '', 'running')
@@ -1345,7 +1440,7 @@ export class RemoteWorkspaceService {
       }
       await ensureProfile(transport, rpaths, runtime, (line) => op?.log(line), t)
       throwIfAborted()
-      if (remoteConnection !== undefined) {
+      if (remoteConnection !== undefined && !keepRunning) {
         const addresses = await listRemoteNetworkAddresses(transport, runtime.nodePath, t)
         if (!addresses.some((item) => item.address === remoteConnection.bindHost)) {
           throw new Error(
@@ -1359,16 +1454,18 @@ export class RemoteWorkspaceService {
       if (session.proxyTunnel !== undefined) {
         op?.log(t('connect.log.proxyHitsProvision', { count: session.proxyTunnel.hits }))
       }
-      const providerSync = await this.syncModelProviders(
-        transport,
-        rpaths,
-        machineCfg.credentialMode,
-        remoteCredentialPort,
-        localProviders,
-        providerDefaultBaseUrls,
-        (line) => op?.log(line),
-        t,
-      )
+      const providerSync = keepRunning
+        ? { changed: false }
+        : await this.syncModelProviders(
+            transport,
+            rpaths,
+            machineCfg.credentialMode,
+            remoteCredentialPort,
+            localProviders,
+            providerDefaultBaseUrls,
+            (line) => op?.log(line),
+            t,
+          )
       throwIfAborted()
       session.runtime = runtime
       session.paths = rpaths
@@ -1376,7 +1473,7 @@ export class RemoteWorkspaceService {
         stepProvision ?? '',
         'done',
         t('connect.detail.provision', {
-          version: dshVersion,
+          version: runtime.version,
           node: runtime.nodeSource === 'system' ? t('connect.nodeSource.system') : t('connect.nodeSource.managed'),
         }),
       )
@@ -1385,58 +1482,71 @@ export class RemoteWorkspaceService {
       this.setStatus(session, 'starting')
       throwIfAborted()
       const localPort = await this.getLocalPort(machineId, t)
-      let run = await readRunInfo(transport, rpaths)
+      let run: RunInfo | undefined = keepRunning ? keptRun : await readRunInfo(transport, rpaths)
       let reused = false
+      let tunnelLocalPort = localPort
       if (run !== undefined) {
         const alive = await isPidAlive(transport, run.pid)
-        const sameProxy = (run.proxyPort ?? undefined) === expectedProxyPort
-        const sameRegistry = (run.npmRegistry ?? '') === machineCfg.npmRegistry
-        const sameNetwork = sameProxy && sameRegistry
-        const runCredentialMode = run.credentialMode ?? DEFAULT_CREDENTIAL_MODE
-        const sameCredentialMode = runCredentialMode === machineCfg.credentialMode
-        const sameCredentialPort =
-          machineCfg.credentialMode !== 'local-proxy' ||
-          (run.credentialProxyPort ?? 0) === (credentialForward?.remotePort ?? 0)
-        const sameCredential = sameCredentialMode && sameCredentialPort
-        const sameModelProviders = !providerSync.changed
-        const sameEnvVars = sameStringRecord(run.envVars, machineCfg.envVars)
-        const sameRemoteConnection =
-          (run.remoteConnection?.bindHost ?? '127.0.0.1') === (remoteConnection?.bindHost ?? '127.0.0.1') &&
-          (run.remoteConnection?.port ?? 0) === (remoteConnection?.port ?? 0) &&
-          (run.remoteConnection?.publicHost ?? '') === (remoteConnection?.publicHost ?? '')
-        if (
-          alive &&
-          run.version === runtime.version &&
-          run.localPort === localPort &&
-          sameNetwork &&
-          sameCredential &&
-          sameModelProviders &&
-          sameRemoteConnection &&
-          sameEnvVars
-        ) {
+        if (keepRunning) {
+          if (!alive) throw new Error(t('connect.error.keptRuntimeExited'))
           reused = true
-          op?.log(t('connect.log.reuseInstance', { pid: run.pid, port: run.remotePort }))
-        } else if (alive) {
-          const reason = !sameModelProviders
-            ? t('connect.reason.modelProvidersChanged')
-            : !sameRemoteConnection
-              ? t('connect.reason.remoteConnectionChanged')
-              : !sameCredential
-                ? t('connect.reason.credentialChanged')
-                : !sameNetwork
-                  ? t('connect.reason.networkChanged')
-                  : !sameEnvVars
-                    ? t('connect.reason.envChanged')
-                    : t('connect.reason.runtimeChanged')
-          op?.log(t('connect.log.configMismatch', { reason }))
-          await stopRuntime(transport, rpaths)
-          run = undefined
+          // The kept process trusts the local port it was originally launched with.
+          if (run.localPort > 0 && run.localPort !== localPort) {
+            tunnelLocalPort = run.localPort
+            this.saveLocalPort(machineId, tunnelLocalPort)
+          }
+          op?.log(t('connect.log.keepRunningRuntime', { pid: run.pid, port: run.remotePort }))
+          op?.log(t('connect.log.keepRunningPending'))
         } else {
-          const stalePidFile = run.pidFile
-          run = undefined
-          const files =
-            stalePidFile === undefined ? shq(rpaths.runFile) : `${shq(rpaths.runFile)} ${shq(stalePidFile)}`
-          await transport.runCommand(`rm -f ${files}`, { timeoutMs: 15000 }).catch(() => undefined)
+          const sameProxy = (run.proxyPort ?? undefined) === expectedProxyPort
+          const sameRegistry = (run.npmRegistry ?? '') === machineCfg.npmRegistry
+          const sameNetwork = sameProxy && sameRegistry
+          const runCredentialMode = run.credentialMode ?? DEFAULT_CREDENTIAL_MODE
+          const sameCredentialMode = runCredentialMode === machineCfg.credentialMode
+          const sameCredentialPort =
+            machineCfg.credentialMode !== 'local-proxy' ||
+            (run.credentialProxyPort ?? 0) === (credentialForward?.remotePort ?? 0)
+          const sameCredential = sameCredentialMode && sameCredentialPort
+          const sameModelProviders = !providerSync.changed
+          const sameEnvVars = sameStringRecord(run.envVars, machineCfg.envVars)
+          const sameRemoteConnection =
+            (run.remoteConnection?.bindHost ?? '127.0.0.1') === (remoteConnection?.bindHost ?? '127.0.0.1') &&
+            (run.remoteConnection?.port ?? 0) === (remoteConnection?.port ?? 0) &&
+            (run.remoteConnection?.publicHost ?? '') === (remoteConnection?.publicHost ?? '')
+          if (
+            alive &&
+            run.version === runtime.version &&
+            run.localPort === localPort &&
+            sameNetwork &&
+            sameCredential &&
+            sameModelProviders &&
+            sameRemoteConnection &&
+            sameEnvVars
+          ) {
+            reused = true
+            op?.log(t('connect.log.reuseInstance', { pid: run.pid, port: run.remotePort }))
+          } else if (alive) {
+            const reason = !sameModelProviders
+              ? t('connect.reason.modelProvidersChanged')
+              : !sameRemoteConnection
+                ? t('connect.reason.remoteConnectionChanged')
+                : !sameCredential
+                  ? t('connect.reason.credentialChanged')
+                  : !sameNetwork
+                    ? t('connect.reason.networkChanged')
+                    : !sameEnvVars
+                      ? t('connect.reason.envChanged')
+                      : t('connect.reason.runtimeChanged')
+            op?.log(t('connect.log.configMismatch', { reason }))
+            await stopRuntime(transport, rpaths)
+            run = undefined
+          } else {
+            const stalePidFile = run.pidFile
+            run = undefined
+            const files =
+              stalePidFile === undefined ? shq(rpaths.runFile) : `${shq(rpaths.runFile)} ${shq(stalePidFile)}`
+            await transport.runCommand(`rm -f ${files}`, { timeoutMs: 15000 }).catch(() => undefined)
+          }
         }
       }
       throwIfAborted()
@@ -1484,29 +1594,36 @@ export class RemoteWorkspaceService {
 
       op?.step(stepTunnel ?? '', 'running')
       this.setStatus(session, 'tunnelling', undefined, {
-        localPort,
+        localPort: tunnelLocalPort,
         remotePort: run.remotePort,
         runtimeVersion: runtime.version,
       })
-      tunnel = new Tunnel(localPort, transport, run.remotePort, t, run.remoteConnection?.bindHost ?? '127.0.0.1')
+      tunnel = new Tunnel(
+        tunnelLocalPort,
+        transport,
+        run.remotePort,
+        t,
+        run.remoteConnection?.bindHost ?? '127.0.0.1',
+      )
       try {
         await tunnel.start()
       } catch (error) {
         if (error instanceof ServiceError && error.code === 'PORT_IN_USE') {
+          if (keepRunning) throw error
           // The runtime was started trusting this port; stop it and let the next attempt pick a new port.
           await stopRuntime(transport, rpaths).catch(() => undefined)
           await this.releaseLocalPort(machineId)
-          throw new Error(t('error.portInUseReleased', { port: localPort }))
+          throw new Error(t('error.portInUseReleased', { port: tunnelLocalPort }))
         }
         throw error
       }
       session.tunnel = tunnel
       throwIfAborted()
-      const api = await RemoteApi.connect(localPort, run.token, t)
+      const api = await RemoteApi.connect(tunnelLocalPort, run.token, t)
       throwIfAborted()
       session.api = api
       this.setStatus(session, 'connected', undefined, {
-        localPort,
+        localPort: tunnelLocalPort,
         remotePort: run.remotePort,
         runtimeVersion: runtime.version,
       })
@@ -1514,7 +1631,7 @@ export class RemoteWorkspaceService {
         stepTunnel ?? '',
         'done',
         t('connect.detail.tunnel', {
-          local: localPort,
+          local: tunnelLocalPort,
           target: `${run.remoteConnection?.bindHost ?? '127.0.0.1'}:${run.remotePort}`,
         }),
       )

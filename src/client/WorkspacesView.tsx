@@ -70,6 +70,7 @@ interface MachineOptionsValue {
   nodeMirror: string
   credentialMode: CredentialMode
   envVars: EnvVarRow[]
+  keepRunningRuntime: boolean
 }
 
 interface RemoteConnectionValue {
@@ -291,6 +292,22 @@ function MachineOptionsFields(props: {
           </button>
         </div>
       </div>
+
+      <div className="drw-panel-title" style={{ marginTop: 14 }}>
+        {t('config.runtimeTitle')}
+      </div>
+      <div className="drw-field">
+        <label className="drw-check">
+          <input
+            id={`${props.idPrefix}-keep-running`}
+            type="checkbox"
+            checked={value.keepRunningRuntime}
+            onChange={(event) => onChange({ ...value, keepRunningRuntime: event.target.checked })}
+          />
+          {t('config.keepRunningRuntime')}
+        </label>
+        <span className="drw-hint">{t('config.keepRunningRuntimeHint')}</span>
+      </div>
     </>
   )
 }
@@ -470,6 +487,7 @@ function AddMachineForm(props: {
     envVars?: Record<string, string>
     credentialMode: CredentialMode
     remoteConnection: RemoteConnectionConfig
+    keepRunningRuntime: boolean
   }) => Promise<void>
   onCancel?: () => void
   onToast: (message: string) => void
@@ -487,6 +505,7 @@ function AddMachineForm(props: {
     nodeMirror: '',
     credentialMode: DEFAULT_CREDENTIAL_MODE,
     envVars: [],
+    keepRunningRuntime: false,
   })
   const [remoteConnection, setRemoteConnection] = useState<RemoteConnectionValue>(() =>
     remoteConnectionValueFrom(undefined),
@@ -514,6 +533,7 @@ function AddMachineForm(props: {
         ...(Object.keys(envVars).length === 0 ? {} : { envVars }),
         credentialMode: options.credentialMode,
         remoteConnection: remoteConnectionConfig,
+        keepRunningRuntime: options.keepRunningRuntime,
       })
       setName('')
       setHost('')
@@ -521,7 +541,14 @@ function AddMachineForm(props: {
       setUser('')
       setIdentityFile('')
       setPassword('')
-      setOptions({ installNetwork: 'direct', npmRegistry: '', nodeMirror: '', credentialMode: DEFAULT_CREDENTIAL_MODE, envVars: [] })
+      setOptions({
+        installNetwork: 'direct',
+        npmRegistry: '',
+        nodeMirror: '',
+        credentialMode: DEFAULT_CREDENTIAL_MODE,
+        envVars: [],
+        keepRunningRuntime: false,
+      })
       setRemoteConnection(remoteConnectionValueFrom(undefined))
       props.onToast(t('addMachine.added'))
       props.onCancel?.()
@@ -617,6 +644,7 @@ function ConfigDialog(props: {
       envVars?: Record<string, string>
       credentialMode: CredentialMode
       remoteConnection: RemoteConnectionConfig
+      keepRunningRuntime: boolean
       connection?: MachineConnectionPatch
     },
   ) => Promise<void>
@@ -635,6 +663,7 @@ function ConfigDialog(props: {
     nodeMirror: props.machine.nodeMirror ?? '',
     credentialMode: props.machine.credentialMode,
     envVars: envVarsToRows(props.machine.envVars),
+    keepRunningRuntime: props.machine.keepRunningRuntime === true,
   })
   const [remoteConnection, setRemoteConnection] = useState<RemoteConnectionValue>(() =>
     remoteConnectionValueFrom(props.machine.remoteConnection),
@@ -677,6 +706,7 @@ function ConfigDialog(props: {
         envVars,
         credentialMode: options.credentialMode,
         remoteConnection: remoteConnectionConfig,
+        keepRunningRuntime: options.keepRunningRuntime,
         ...(connection === undefined ? {} : { connection }),
       })
       props.onClose()
@@ -860,6 +890,7 @@ export function WorkspacesView(props: {
     envVars?: Record<string, string>
     credentialMode: CredentialMode
     remoteConnection: RemoteConnectionConfig
+    keepRunningRuntime: boolean
   }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
   onSetMachineHidden: (machineId: string, hidden: boolean) => Promise<void>
@@ -872,6 +903,7 @@ export function WorkspacesView(props: {
       envVars?: Record<string, string>
       credentialMode: CredentialMode
       remoteConnection: RemoteConnectionConfig
+      keepRunningRuntime: boolean
       connection?: MachineConnectionPatch
     },
   ) => Promise<void>
@@ -1011,6 +1043,7 @@ export function WorkspacesView(props: {
     if (machine.envVars !== undefined) {
       metaParts.push(t('machine.envVars', { names: Object.keys(machine.envVars).join(', ') }))
     }
+    if (machine.keepRunningRuntime === true) metaParts.push(t('machine.keepRunningRuntime'))
     return (
       <div className="drw-card" key={machine.id}>
         <div className="drw-card-head">

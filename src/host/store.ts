@@ -30,6 +30,8 @@ export interface MachineConfigRecord {
   envVars?: Record<string, string>
   credentialMode?: CredentialMode
   remoteConnection?: RemoteConnectionConfig
+  /** When true, connecting keeps a live managed remote runtime instead of restarting it. */
+  keepRunningRuntime?: boolean
 }
 
 export interface HostOverride {
@@ -181,6 +183,7 @@ export function createLocalStore(dataDir: string): LocalStore {
           }
           const remoteConnection = normalizeRemoteConnectionInput(record.remoteConnection)
           if (remoteConnection.ok && remoteConnection.value !== undefined) entry.remoteConnection = remoteConnection.value
+          if (record.keepRunningRuntime === true) entry.keepRunningRuntime = true
           if (Object.keys(entry).length > 0) result[id] = entry
         }
         return result

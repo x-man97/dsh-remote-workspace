@@ -276,6 +276,7 @@ export function registerRemoteTools(ctx: any, service: RemoteWorkspaceService, d
               ...(status.runtimeVersion === undefined ? {} : { runtimeVersion: status.runtimeVersion }),
               credentialMode: machine.credentialMode,
               installNetwork: machine.installNetwork,
+              keepRunningRuntime: machine.keepRunningRuntime === true,
             }
             if (status.state === 'connected') {
               try {
@@ -340,6 +341,7 @@ export function registerRemoteTools(ctx: any, service: RemoteWorkspaceService, d
               ...(machine.hidden === true ? { hidden: true } : {}),
               credentialMode: machine.credentialMode,
               installNetwork: machine.installNetwork,
+              keepRunningRuntime: machine.keepRunningRuntime === true,
             },
             status,
             operationsCount: ops.length,

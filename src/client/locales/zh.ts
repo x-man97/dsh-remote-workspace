@@ -73,6 +73,9 @@ export const zh = {
   'config.invalidPort': '端口必须在 1-65535 之间',
   'config.network': '网络配置',
   'config.applyHint': '下次连接生效。',
+  'config.runtimeTitle': '运行时复用',
+  'config.keepRunningRuntime': '复用运行中的远端运行时',
+  'config.keepRunningRuntimeHint': '连接时不重启，直接复用。需要重启的配置改动，请先停止运行时。',
   'config.remoteConnection.title': '远程连接（DSH Web）',
   'config.remoteConnection.hint':
     '绑定远端网卡供 DSH Web 远程连接；明文 HTTP，下次连接生效。',
@@ -142,6 +145,7 @@ export const zh = {
   'machine.nodeMirror': 'Node 源：{mirror}',
   'machine.envVars': '环境变量：{names}',
   'machine.credentialMode': '凭据：{mode}',
+  'machine.keepRunningRuntime': '复用运行中运行时',
   'credential.short.remoteNative': '远端托管',
   'credential.short.localEnv': '本地环境变量',
   'credential.short.localProxy': '本地代理',

@@ -75,6 +75,10 @@ export const en: Record<keyof typeof zh, string> = {
   'config.invalidPort': 'Port must be between 1 and 65535',
   'config.network': 'Network',
   'config.applyHint': 'Applies on the next connection.',
+  'config.runtimeTitle': 'Runtime reuse',
+  'config.keepRunningRuntime': 'Reuse a running remote runtime',
+  'config.keepRunningRuntimeHint':
+    'Connect without restarting it. To apply changes that need a restart, stop the runtime first.',
   'config.remoteConnection.title': 'Remote connection (DSH Web)',
   'config.remoteConnection.hint':
     'Binds the remote NIC for DSH Web remote connection; plain HTTP, applies on the next connection.',
@@ -146,6 +150,7 @@ export const en: Record<keyof typeof zh, string> = {
   'machine.nodeMirror': 'Node source: {mirror}',
   'machine.envVars': 'env: {names}',
   'machine.credentialMode': 'credentials: {mode}',
+  'machine.keepRunningRuntime': 'reuse running runtime',
   'credential.short.remoteNative': 'remote managed',
   'credential.short.localEnv': 'local env',
   'credential.short.localProxy': 'local proxy',

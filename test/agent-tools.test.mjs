@@ -28,6 +28,7 @@ test('read tools return machines, workspaces, plugin rows and pagination', async
     assert.equal(list.ok, true)
     const machine = list.value.machines.find((item) => item.id === fx.machine.id)
     assert.equal(machine.state, 'connected')
+    assert.equal(machine.keepRunningRuntime, false, 'the keep-running option is off by default')
     assert.deepEqual(machine.workspaces.map((item) => item.title), ['proj'])
     assert.equal(machine.workspaces[0].sessionCount, 2)
     assert.ok(!JSON.stringify(list).includes('tok-secret'))
@@ -36,6 +37,7 @@ test('read tools return machines, workspaces, plugin rows and pagination', async
     const status = await callTool(definitions, 'remote_workspace_status', { machine: 'Demo Box' }, exec)
     assert.equal(status.ok, true)
     assert.equal(status.value.machine.id, fx.machine.id)
+    assert.equal(status.value.machine.keepRunningRuntime, false)
     assert.equal(status.value.status.state, 'connected')
 
     const byName = await callTool(

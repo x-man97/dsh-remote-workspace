@@ -254,6 +254,7 @@ PATH=<runtimeBin>:<managedPnpmBin>:$PATH \
 - 原子写 `run/remote.json`（`0600`）：`{ pid, version, remotePort, localPort, launchUrl, startedAt, owner, container, proxyPort?, npmRegistry?, envVars?, credentialMode? }`。token 不写本地日志、不出现在界面。
 - 健康检查：经隧道 `GET /`（带 token）应得 303 + `Set-Cookie`；随后 `POST /api/pluginManager/listBundles` 验证 API 可用。
 - **复用**：`run/remote.json` 存在、pid 存活、版本等于目标版本、`localPort` 与凭据模式相同 → 直接复用，不重启；`localPort`/版本/凭据模式变化 → 走停止再启动；`localPort` 被占且无法释放 → 提示 `TUNNEL_PORT_IN_USE` 并允许在机器设置里改端口（会触发运行时重启）。
+- **连接时保留运行中运行时**（主机配置 `keepRunningRuntime`，默认关闭）：开启后，连接前先读取 `run/remote.json` 并检查 pid；若远程运行时正在运行，则直接连接到该实例而不调用停止/启动。连接按其 `version` 解析实际运行时路径，跳过会改写运行实例配置的模型提供商同步与远程连接绑定校验；本地隧道使用实例记录的 `localPort`，并按 `run.proxyPort` / `run.credentialProxyPort` 重建该实例启动时使用的反向隧道（端口无法恢复时记录警告但不重启实例）。凭据来源、网络代理、环境变量、远程连接、运行时版本等需重启生效的配置改动，需先手动停止运行时并在下次连接时生效。`localPort` 被占用时只报错，不会停止保留中的运行时。
 - **并发**：远端 `run/remote.lock` 用目录/文件锁串行化多控制端启动；后到者等待后加入同一运行时（读取 run 文件）。
 - **停止**：先 TERM 再 KILL（超时如 10s），清理 run 文件；停止前不删除远端数据。
 - **保活**：关闭远端窗口/本地插件卸载只关隧道，不默认停远端（D8）；可选「空闲超时自动停止」与「本地退出时停止」配置。

@@ -56,6 +56,8 @@ export interface MachineConfig {
   credentialMode: CredentialMode
   /** Optional DSH Web remote connection listener; absent means loopback-only. */
   remoteConnection?: RemoteConnectionConfig
+  /** Keep an already running remote runtime on connect instead of restarting it for changed settings. */
+  keepRunningRuntime?: boolean
 }
 
 export interface ManualMachine {
@@ -86,6 +88,8 @@ export interface MachineInfo {
   envVars?: Record<string, string>
   credentialMode: CredentialMode
   remoteConnection?: RemoteConnectionConfig
+  /** Keep an already running remote runtime on connect instead of restarting it for changed settings. */
+  keepRunningRuntime?: boolean
   /** Hidden from the host list; the host remains usable and can be shown again. */
   hidden?: boolean
   /** An SSH password is saved locally (the password itself is never returned to clients). */
@@ -112,6 +116,7 @@ export interface MachineAddInput extends MachineConnectionPatch {
   envVars?: Record<string, string>
   credentialMode?: CredentialMode
   remoteConnection?: RemoteConnectionConfig
+  keepRunningRuntime?: boolean
 }
 
 export interface RemoteWorkspaceInfo {

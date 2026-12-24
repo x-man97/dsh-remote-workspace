@@ -102,6 +102,7 @@ export function App(): ReactElement {
         envVars?: Record<string, string>
         credentialMode: CredentialMode
         remoteConnection: RemoteConnectionConfig
+        keepRunningRuntime: boolean
         connection?: MachineConnectionPatch
       },
     ) => {
@@ -113,6 +114,7 @@ export function App(): ReactElement {
         ...(patch.envVars === undefined ? {} : { envVars: patch.envVars }),
         credentialMode: patch.credentialMode,
         remoteConnection: patch.remoteConnection,
+        keepRunningRuntime: patch.keepRunningRuntime,
       })
       if (patch.connection !== undefined) {
         await apiPost('/machines/connection', { machineId, ...patch.connection })
