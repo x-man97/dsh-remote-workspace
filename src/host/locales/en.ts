@@ -168,7 +168,11 @@ export const en: Record<keyof typeof zh, string> = {
   'install.log.installed': 'Installed on remote: {target} ({application})',
 
   'uninstall.error.failed': 'Remote uninstall failed: {code}{detail}',
+  'uninstall.error.lockBusy':
+    'Another remote plugin operation is still using the profile lock, so {name} was not removed. Wait for it to finish and try again.',
   'uninstall.log.done': 'Uninstalled on remote: {name}',
+  'uninstall.log.lockRetry': 'Remote profile lock is busy; retrying removal of {name}…',
+  'uninstall.log.removedElsewhere': 'Remote plugin {name} is already gone; uninstall treated as complete',
 
   'runtime.error.unsupportedOs': 'Unsupported remote OS: {os} (only Linux / macOS are supported)',
   'runtime.error.unsupportedArch': 'Unsupported remote architecture: {arch}',

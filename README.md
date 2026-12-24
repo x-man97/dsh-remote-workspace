@@ -62,6 +62,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 - Lists locally installed plugins with remote status (not installed / installed / version mismatch / disabled / error / remote-only); supports install/update/reinstall to remote, sync config/data, uninstall, "install all missing", and batch install/uninstall.
 - Installation uses **npm install** instead of packing/uploading: builds `name@version` from the local version (git/tarball sources pass through as-is) and runs remote `pluginManager/inspect` + `installBundle` against the registry; `link:`/`file:` dev plugins cannot be installed remotely via npm and are flagged in the preview.
 - When pnpm build-script approval blocks an install, offers "approve build scripts and retry"; on `restart-required`, restarts the remote runtime and reconnects automatically.
+- If another remote plugin operation holds the profile writer lock during uninstall, the removal is retried once and the remote bundle list is checked afterwards, so a removal completed by the other writer is still reported as success.
 
 **Config & data sync** (Plan preview → confirm)
 
@@ -252,6 +253,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 - 列出本地已安装插件及远端状态（未安装 / 已安装 / 版本不一致 / 已停用 / 异常 / 仅远端）；支持安装/更新/重装到远端、同步配置/数据、卸载、「安装全部缺失」、批量安装/卸载。
 - 安装采用 **npm 安装**（不打包上传）：按本地版本生成 `name@version`（git/tarball 源透传原 spec），远端 `pluginManager/inspect` + `installBundle` 从 registry 安装；`link:`/`file:` 本地开发插件不支持远端 npm 安装并在预览中提示。
 - 被 pnpm 构建脚本审批拦截时给出「批准构建脚本并重试」；`restart-required` 时自动重启远端运行时并重建连接。
+- 卸载时若另一个远端插件操作占用了 profile 写入锁，会重试一次并在之后检查远端插件列表；若插件已被另一个操作移除，则按卸载成功处理。
 
 **配置与数据同步**（Plan 预览 → 确认执行）
 

@@ -217,6 +217,13 @@ function sameStringRecord(left: Record<string, string> | undefined, right: Recor
   return true
 }
 
+/** Whether a remote plugin-manager failure is the profile package.json writer-lock timeout. */
+function isProfileLockTimeout(failure: { code?: unknown; message?: unknown }): boolean {
+  if (failure.code === 'FILE_LOCK_TIMEOUT') return true
+  const message = typeof failure.message === 'string' ? failure.message : ''
+  return message.includes('timed out waiting for the writer lock') && message.includes('package.json.lock')
+}
+
 /** Deterministic per-machine placeholder credential; never a real secret. */
 function credentialPlaceholderToken(machineId: string): string {
   return `drw-placeholder-${createHash('sha256').update(machineId).digest('hex').slice(0, 24)}`
@@ -2449,18 +2456,51 @@ export class RemoteWorkspaceService {
     handle: OperationHandle,
     t: Translator,
   ): Promise<void> {
-    const result = await session.api.removeBundle(name, t)
-    if (result?.application === 'failed') {
-      const code = result.error?.code ?? 'unknown'
-      const diagnostic = result.error?.diagnostic ?? ''
-      throw new Error(
-        t('uninstall.error.failed', { code, detail: diagnostic !== '' ? ` ${diagnostic}` : '' }).trim(),
-      )
+    let lastFailure: Error | undefined
+    let lockTimeout = false
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      if (attempt > 1) handle.log(t('uninstall.log.lockRetry', { name }))
+      lockTimeout = false
+      try {
+        const result = await session.api.removeBundle(name, t)
+        if (result?.application !== 'failed') {
+          handle.log(t('uninstall.log.done', { name }))
+          if (result?.application === 'restart-required') {
+            await this.restartSessionRuntime(session, handle, t)
+          }
+          return
+        }
+        const code = result.error?.code ?? 'unknown'
+        const diagnostic = result.error?.diagnostic ?? ''
+        lastFailure = new Error(
+          t('uninstall.error.failed', { code, detail: diagnostic !== '' ? ` ${diagnostic}` : '' }).trim(),
+        )
+        lockTimeout = isProfileLockTimeout({ code, message: diagnostic })
+      } catch (error) {
+        lastFailure = error instanceof Error ? error : new Error(String(error))
+        const code =
+          error !== null && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
+        lockTimeout = isProfileLockTimeout({ code, message: lastFailure.message })
+      }
+      // Another writer held the profile lock for the whole wait. Retry once: it may
+      // finish the removal while we wait, after which removeBundle reports not-removable.
+      if (lockTimeout && attempt < 2) continue
+      break
     }
-    handle.log(t('uninstall.log.done', { name }))
-    if (result?.application === 'restart-required') {
-      await this.restartSessionRuntime(session, handle, t)
+    // A timed-out removal may have been completed by the other writer (or our retry).
+    let removedElsewhere = false
+    try {
+      const bundles = normalizeRemoteBundles(await session.api.listBundles(t), t.locale)
+      removedElsewhere = !bundles.some((bundle) => bundle.name === name)
+    } catch {
+      // Keep the original uninstall failure when the state check is unavailable.
     }
+    if (removedElsewhere) {
+      handle.log(t('uninstall.log.removedElsewhere', { name }))
+      return
+    }
+    if (lockTimeout) throw new Error(t('uninstall.error.lockBusy', { name }))
+    throw lastFailure ?? new Error(t('common.unknown'))
   }
 
   dispose(): void {

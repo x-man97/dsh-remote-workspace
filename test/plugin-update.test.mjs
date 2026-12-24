@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createTranslator } from '../lib/host/i18n.js'
+import { RemoteApiError } from '../lib/host/remote-api/client.js'
 import { RemoteWorkspaceService } from '../lib/host/service.js'
 import { makePaths } from './helpers.mjs'
 
@@ -100,6 +101,7 @@ async function setup() {
     t,
     machine,
     calls,
+    api,
     setRemoteState(next) {
       remoteState = next
     },
@@ -200,6 +202,102 @@ test('apply update and batch update uninstall each remote plugin before installi
     assert.ok(aInstall < bRemove, 'batch update handles plugins sequentially')
     const installCall = ctx.calls[aInstall]
     assert.equal(installCall.options.saveExact, true)
+  } finally {
+    await rm(ctx.root, { recursive: true, force: true })
+  }
+})
+
+test('uninstall treats a profile lock timeout as success when the plugin is already gone', async () => {
+  const ctx = await setup()
+  try {
+    let removeCalls = 0
+    ctx.api.removeBundle = async () => {
+      removeCalls += 1
+      // The other writer finishes the removal while our request is waiting for the lock.
+      ctx.setRemoteState({})
+      throw new RemoteApiError(
+        'FILE_LOCK_TIMEOUT',
+        'Remote pluginManager/removeBundle failed: atomic-write: timed out waiting for the writer lock at /home/x/.dsh-remote-workspace/home/profiles/remote/package.json.lock',
+      )
+    }
+    const opId = ctx.service.apply(
+      ctx.machine.id,
+      {
+        conflictPolicy: 'keepRemote',
+        plugins: [{ name: 'demo-a', action: 'uninstall', syncConfig: false, syncData: false }],
+      },
+      {},
+      ctx.t,
+    )
+    const snapshot = await waitForOperation(ctx.service, opId, ctx.t)
+    assert.equal(snapshot.state, 'done', snapshot.error)
+    assert.deepEqual(snapshot.result?.applied, ['demo-a'])
+    assert.equal(removeCalls, 2, 'one lock-timeout retry is made before checking the remote state')
+    assert.ok(snapshot.logs.some((line) => line.includes('retrying removal of demo-a')))
+    assert.ok(snapshot.logs.some((line) => line.includes('already gone; uninstall treated as complete')))
+  } finally {
+    await rm(ctx.root, { recursive: true, force: true })
+  }
+})
+
+test('uninstall retries after a profile lock timeout and succeeds when the lock clears', async () => {
+  const ctx = await setup()
+  try {
+    let removeCalls = 0
+    ctx.api.removeBundle = async () => {
+      removeCalls += 1
+      if (removeCalls === 1) {
+        throw new RemoteApiError(
+          'FILE_LOCK_TIMEOUT',
+          'Remote pluginManager/removeBundle failed: atomic-write: timed out waiting for the writer lock at /home/x/.dsh-remote-workspace/home/profiles/remote/package.json.lock',
+        )
+      }
+      ctx.setRemoteState({})
+      return { application: 'applied', changed: true }
+    }
+    const opId = ctx.service.apply(
+      ctx.machine.id,
+      {
+        conflictPolicy: 'keepRemote',
+        plugins: [{ name: 'demo-a', action: 'uninstall', syncConfig: false, syncData: false }],
+      },
+      {},
+      ctx.t,
+    )
+    const snapshot = await waitForOperation(ctx.service, opId, ctx.t)
+    assert.equal(snapshot.state, 'done', snapshot.error)
+    assert.deepEqual(snapshot.result?.applied, ['demo-a'])
+    assert.equal(removeCalls, 2)
+    assert.ok(snapshot.logs.some((line) => line.includes('Uninstalled on remote: demo-a')))
+  } finally {
+    await rm(ctx.root, { recursive: true, force: true })
+  }
+})
+
+test('uninstall reports a clear error when the profile lock remains busy and the plugin stays installed', async () => {
+  const ctx = await setup()
+  try {
+    let removeCalls = 0
+    ctx.api.removeBundle = async () => {
+      removeCalls += 1
+      throw new RemoteApiError(
+        'FILE_LOCK_TIMEOUT',
+        'Remote pluginManager/removeBundle failed: atomic-write: timed out waiting for the writer lock at /home/x/.dsh-remote-workspace/home/profiles/remote/package.json.lock',
+      )
+    }
+    const opId = ctx.service.apply(
+      ctx.machine.id,
+      {
+        conflictPolicy: 'keepRemote',
+        plugins: [{ name: 'demo-a', action: 'uninstall', syncConfig: false, syncData: false }],
+      },
+      {},
+      ctx.t,
+    )
+    const snapshot = await waitForOperation(ctx.service, opId, ctx.t)
+    assert.equal(snapshot.state, 'error')
+    assert.equal(removeCalls, 2)
+    assert.match(snapshot.error ?? '', /Another remote plugin operation is still using the profile lock/)
   } finally {
     await rm(ctx.root, { recursive: true, force: true })
   }

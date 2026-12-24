@@ -166,7 +166,10 @@ export const zh = {
   'install.log.installed': '远端已安装 {target}（{application}）',
 
   'uninstall.error.failed': '远端卸载失败：{code}{detail}',
+  'uninstall.error.lockBusy': '另一个远端插件操作仍占用 profile 锁，{name} 未卸载。请等它完成后重试。',
   'uninstall.log.done': '远端已卸载 {name}',
+  'uninstall.log.lockRetry': '远端 profile 锁被占用，正在重试卸载 {name}…',
+  'uninstall.log.removedElsewhere': '远端插件 {name} 已被移除，按卸载成功处理',
 
   'runtime.error.unsupportedOs': '不支持的远端系统：{os}（仅支持 Linux / macOS）',
   'runtime.error.unsupportedArch': '不支持的远端架构：{arch}',
