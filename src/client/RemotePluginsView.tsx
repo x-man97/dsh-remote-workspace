@@ -57,7 +57,7 @@ function pluginTitle(row: PluginRow): string {
 
 export function RemotePluginsView(props: {
   view: { machines: (MachineInfo & { status: MachineStatus })[]; settings: Settings }
-  busyMachineId?: string
+  busyMachineIds: string[]
   onRefresh: () => void
   onConnect: (machineId: string) => void
   onApply: (machineId: string, body: ApplyRequest) => Promise<void>
@@ -85,7 +85,7 @@ export function RemotePluginsView(props: {
   const machine = machines.find((item) => item.id === machineId)
   const connectivity = machine?.status.state
   const connected = connectivity === 'connected'
-  const busy = props.busyMachineId !== undefined && props.busyMachineId === machineId
+  const busy = props.busyMachineIds.includes(machineId)
 
   useEffect(() => {
     if (!connected || machineId === '') {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 
 import type {
   CredentialMode,
@@ -16,6 +16,7 @@ import type {
 import { apiGet, apiPost } from './api'
 import { DEFAULT_CREDENTIAL_MODE, DEFAULT_REMOTE_CONNECTION_PORT } from '../shared/types'
 import { formatAuthority, remoteConnectionOrigin } from '../shared/remote-connection'
+import { workspaceMachineIdsToLoad } from '../shared/workspace-state'
 import { useI18n, type I18nKey } from './i18n'
 
 const STATE_KEY: Record<MachineState, I18nKey> = {
@@ -868,9 +869,8 @@ function ConfigDialog(props: {
 
 export function WorkspacesView(props: {
   view: MachineStateView
-  busyMachineId?: string
-  interruptibleMachineId?: string
-  refreshTick: number
+  busyMachineIds: string[]
+  interruptibleMachineIds: string[]
   onRefresh: () => void
   onConnect: (machineId: string) => void
   onAbortConnect: (machineId: string) => void
@@ -915,50 +915,78 @@ export function WorkspacesView(props: {
   const { view } = props
   const [addingMachine, setAddingMachine] = useState(view.machines.length === 0)
   const [remoteWs, setRemoteWs] = useState<Record<string, RemoteWsState>>({})
-  const [reloadKey, setReloadKey] = useState(0)
   const [configDialogId, setConfigDialogId] = useState<string | undefined>(undefined)
   const [showHidden, setShowHidden] = useState(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const busyMachineId = props.busyMachineId
+  const busyMachineIds = new Set(props.busyMachineIds)
+  const workspaceRequestsRef = useRef<Record<string, number>>({})
+  const loadedWorkspaceMachinesRef = useRef<Set<string>>(new Set())
 
   // The add-host form lives at the top of the scroll area; bring it into view when opened.
   useEffect(() => {
     if (addingMachine) scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }, [addingMachine])
 
-  const connectedKey = view.machines
+  const connectedIds = view.machines
     .filter((machine) => machine.status.state === 'connected')
     .map((machine) => machine.id)
-    .join('|')
+  const connectedKey = connectedIds.join('|')
 
-  useEffect(() => {
-    const ids = connectedKey === '' ? [] : connectedKey.split('|')
-    if (ids.length === 0) {
-      setRemoteWs((prev) => (Object.keys(prev).length === 0 ? prev : {}))
-      return
-    }
-    let cancelled = false
+  const loadWorkspaces = useCallback((ids: string[]): void => {
     for (const id of ids) {
-      setRemoteWs((prev) => ({ ...prev, [id]: { loading: true, error: undefined, ...(prev[id]?.data === undefined ? {} : { data: prev[id]!.data }) } }))
+      const seq = (workspaceRequestsRef.current[id] ?? 0) + 1
+      workspaceRequestsRef.current[id] = seq
+      setRemoteWs((prev) => ({
+        ...prev,
+        [id]: { loading: true, error: undefined, ...(prev[id]?.data === undefined ? {} : { data: prev[id]!.data }) },
+      }))
       apiPost<{ workspaces: RemoteWorkspaceInfo[] }>('/workspaces/remote', { machineId: id })
         .then((result) => {
-          if (cancelled) return
+          if (workspaceRequestsRef.current[id] !== seq) return
           setRemoteWs((prev) => ({ ...prev, [id]: { loading: false, data: result.workspaces } }))
         })
         .catch((reason: unknown) => {
-          if (cancelled) return
+          if (workspaceRequestsRef.current[id] !== seq) return
           const message = reason instanceof Error ? reason.message : String(reason)
           setRemoteWs((prev) => ({ ...prev, [id]: { loading: false, error: message } }))
         })
     }
-    return () => {
-      cancelled = true
+  }, [])
+
+  // Load workspaces only for machines that newly became connected. Adding another
+  // host must not reload the workspace lists (or loading state) of hosts already shown.
+  useEffect(() => {
+    const ids = connectedKey === '' ? [] : connectedKey.split('|')
+    const current = new Set(ids)
+    for (const id of loadedWorkspaceMachinesRef.current) {
+      if (!current.has(id)) workspaceRequestsRef.current[id] = (workspaceRequestsRef.current[id] ?? 0) + 1
     }
-  }, [connectedKey, reloadKey, props.refreshTick])
+    loadedWorkspaceMachinesRef.current = new Set(
+      [...loadedWorkspaceMachinesRef.current].filter((id) => current.has(id)),
+    )
+    setRemoteWs((prev) => {
+      const next: Record<string, RemoteWsState> = {}
+      for (const id of ids) if (prev[id] !== undefined) next[id] = prev[id]
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next
+    })
+    const missing = workspaceMachineIdsToLoad(ids, loadedWorkspaceMachinesRef.current)
+    if (missing.length === 0) return
+    for (const id of missing) loadedWorkspaceMachinesRef.current.add(id)
+    loadWorkspaces(missing)
+  }, [connectedKey, loadWorkspaces])
+
+  useEffect(() => {
+    return () => {
+      loadedWorkspaceMachinesRef.current.clear()
+      for (const id of Object.keys(workspaceRequestsRef.current)) {
+        workspaceRequestsRef.current[id] = (workspaceRequestsRef.current[id] ?? 0) + 1
+      }
+    }
+  }, [])
 
   const reloadWorkspaces = (): void => {
     props.onRefresh()
-    setReloadKey((value) => value + 1)
+    loadWorkspaces(connectedIds)
   }
 
   const renderWorkspaces = (machine: MachineInfo, connected: boolean): ReactElement => {
@@ -969,7 +997,7 @@ export function WorkspacesView(props: {
         <div className="drw-errorbox" style={{ marginTop: 0, marginBottom: 0, wordBreak: 'break-word' }}>
           {t('workspaces.loadFailed', { message: state.error })}
           {state.error.includes('404') ? t('workspaces.hostOutdated') : ''}{' '}
-          <button className="drw-btn drw-btn-sm" onClick={() => setReloadKey((value) => value + 1)}>
+          <button className="drw-btn drw-btn-sm" onClick={() => loadWorkspaces([machine.id])}>
             {t('common.retry')}
           </button>
         </div>
@@ -1013,7 +1041,7 @@ export function WorkspacesView(props: {
 
   const renderMachineCard = (machine: MachineInfo & { status: MachineStatus }, isHidden: boolean): ReactElement => {
     const status = machine.status
-    const busy = busyMachineId === machine.id
+    const busy = busyMachineIds.has(machine.id)
     const connected = status.state === 'connected'
     const overlayOpen = props.overlayMachineIds.includes(machine.id)
     const externalUrl = props.externalUrls[machine.id]
@@ -1089,7 +1117,7 @@ export function WorkspacesView(props: {
                 <button className="drw-btn drw-btn-primary" onClick={() => props.onConnect(machine.id)} disabled={busy}>
                   {busy ? `${t(STATE_KEY[status.state])}…` : status.state === 'failed' ? t('machine.retryConnect') : t('common.connect')}
                 </button>
-                {props.interruptibleMachineId === machine.id && (
+                {props.interruptibleMachineIds.includes(machine.id) && (
                   <button className="drw-btn drw-btn-danger" onClick={() => props.onAbortConnect(machine.id)}>
                     {t('common.abort')}
                   </button>

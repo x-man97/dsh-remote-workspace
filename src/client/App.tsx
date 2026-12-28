@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 
 import type { CredentialMode, MachineConnectionPatch, MachineStateView, RemoteConnectionConfig } from '../shared/types'
+import { hasRunningOperation, runningOperationMachineIds } from '../shared/operation-state'
 import { apiGet, apiPost } from './api'
 import { useI18n } from './i18n'
 import { LogsView } from './LogsView'
@@ -124,9 +125,8 @@ export function App(): ReactElement {
     [refresh],
   )
 
-  const busyMachineId = shell.operation?.state === 'running' ? shell.operation.machineId : undefined
-  const connectingMachineId =
-    shell.operation?.state === 'running' && shell.operation.kind === 'connect' ? shell.operation.machineId : undefined
+  const busyMachineIds = runningOperationMachineIds(shell.operations)
+  const interruptibleMachineIds = runningOperationMachineIds(shell.operations, 'connect')
   const onAbortConnect = useCallback(
     (machineId: string) => {
       void apiPost('/connect/abort', { machineId })
@@ -135,7 +135,7 @@ export function App(): ReactElement {
     },
     [refresh],
   )
-  const opRunning = shell.operation?.state === 'running'
+  const opRunning = hasRunningOperation(shell.operations)
   const opError = shell.operation?.state === 'error'
 
   if (view === undefined) {
@@ -231,9 +231,8 @@ export function App(): ReactElement {
       {tab === 'workspaces' && (
         <WorkspacesView
           view={view}
-          busyMachineId={busyMachineId}
-          interruptibleMachineId={connectingMachineId}
-          refreshTick={shell.refreshTick}
+          busyMachineIds={busyMachineIds}
+          interruptibleMachineIds={interruptibleMachineIds}
           onRefresh={() => {
             void refresh()
           }}
@@ -264,7 +263,7 @@ export function App(): ReactElement {
       {tab === 'plugins' && (
         <RemotePluginsView
           view={view}
-          busyMachineId={busyMachineId}
+          busyMachineIds={busyMachineIds}
           onRefresh={() => {
             void refresh()
           }}
