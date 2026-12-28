@@ -122,6 +122,7 @@ export const ja: Record<keyof typeof zh, string> = {
   "machine.hide": "非表示",
   "machine.show": "表示",
   "machine.hiddenBadge": "非表示",
+  "machine.dragHandle": "ドラッグでホストの順序を変更（矢印キーで上下に移動）",
   "machine.tabOpen": "リモートタブが開いています",
   "machine.remoteConnection": "リモート接続: {url}",
   "machine.localToRemote": "ローカル 127.0.0.1:{local} → リモート {remote}",

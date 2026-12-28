@@ -48,9 +48,16 @@ const CSS = `
 .drw-panel-title { font-size: 15px; font-weight: 620; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
 .drw-hint { color: var(--drw-muted); font-size: 12.5px; }
 .drw-warnish { color: var(--drw-warn); font-size: 12.5px; }
-.drw-card { border: 1px solid var(--drw-border); background: var(--drw-bg); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.drw-card { position: relative; border: 1px solid var(--drw-border); background: var(--drw-bg); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.drw-card-dragging { opacity: 0.55; }
+.drw-card-drop-before::before, .drw-card-drop-after::after { content: ''; position: absolute; left: 10px; right: 10px; height: 3px; border-radius: 2px; background: var(--drw-accent); pointer-events: none; }
+.drw-card-drop-before::before { top: -8px; }
+.drw-card-drop-after::after { bottom: -8px; }
 .drw-card-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .drw-card-title { font-size: 15px; font-weight: 620; display: flex; align-items: center; gap: 8px; }
+.drw-drag-handle { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 24px; margin-right: -2px; border-radius: 5px; color: var(--drw-muted); cursor: grab; outline: none; }
+.drw-drag-handle:hover, .drw-drag-handle:focus-visible { color: var(--drw-accent); background: var(--drw-soft); }
+.drw-drag-handle:active { cursor: grabbing; }
 .drw-card-meta { color: var(--drw-muted); font-size: 12.5px; margin-top: 3px; word-break: break-all; }
 .drw-card-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .drw-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9aa3b2; flex: none; }

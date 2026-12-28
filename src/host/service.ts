@@ -34,6 +34,7 @@ import type {
   WindowMode,
 } from '../shared/types.js'
 import { DEFAULT_CREDENTIAL_MODE } from '../shared/types.js'
+import { applyHostOrder } from '../shared/host-order.js'
 import { effectiveRemoteConnection } from '../shared/remote-connection.js'
 import {
   resolveLocalCredentialValue,
@@ -302,6 +303,7 @@ export class RemoteWorkspaceService {
     const ports = this.store.ports.load()
     const configs = this.store.machineConfig.load()
     const hiddenHosts = new Set(this.store.hiddenHosts.load())
+    const hostOrder = this.store.hostOrder.load()
     const hostOverrides = this.store.hostOverrides.load()
     const machineSecrets = this.store.machineSecrets.load()
     const hasPassword = (id: string): boolean => {
@@ -375,7 +377,7 @@ export class RemoteWorkspaceService {
         ...(hasPassword(machine.id) ? { hasPassword: true } : {}),
       })
     }
-    return result
+    return applyHostOrder(result, hostOrder)
   }
 
   /**
@@ -575,6 +577,10 @@ export class RemoteWorkspaceService {
     if (hiddenHosts.includes(machineId)) {
       this.store.hiddenHosts.save(hiddenHosts.filter((id) => id !== machineId))
     }
+    const hostOrder = this.store.hostOrder.load()
+    if (hostOrder.includes(machineId)) {
+      this.store.hostOrder.save(hostOrder.filter((id) => id !== machineId))
+    }
     this.deleteMachineSecret(machineId)
   }
 
@@ -588,6 +594,27 @@ export class RemoteWorkspaceService {
       this.store.hiddenHosts.save(current.filter((id) => id !== machineId))
     }
     return this.resolveMachine(machineId, t)
+  }
+
+  /** Persist the host display order. Omitted known hosts keep their relative positions at the end. */
+  setMachineOrder(machineIds: string[], t: Translator): MachineInfo[] {
+    if (!Array.isArray(machineIds) || machineIds.some((id) => typeof id !== 'string' || id === '')) {
+      throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'machineIds' }))
+    }
+    if (new Set(machineIds).size !== machineIds.length) {
+      throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'machineIds' }))
+    }
+    const current = this.listMachines()
+    const known = new Set(current.map((machine) => machine.id))
+    if (machineIds.some((id) => !known.has(id))) {
+      throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'machineIds' }))
+    }
+    const ordered = new Set(machineIds)
+    this.store.hostOrder.save([
+      ...machineIds,
+      ...current.map((machine) => machine.id).filter((id) => !ordered.has(id)),
+    ])
+    return this.listMachines()
   }
 
   /** Edit SSH connection fields (and optionally the password) of a manual or ~/.ssh/config host. */

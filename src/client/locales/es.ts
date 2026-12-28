@@ -130,6 +130,7 @@ export const es: Record<keyof typeof zh, string> = {
   "machine.hide": "Ocultar",
   "machine.show": "Mostrar",
   "machine.hiddenBadge": "Oculto",
+  "machine.dragHandle": "Arrastra para reordenar los hosts (las flechas mueven arriba o abajo)",
   "machine.tabOpen": "Pestaña remota abierta",
   "machine.remoteConnection": "Conexión remota: {url}",
   "machine.localToRemote": "local 127.0.0.1:{local} → remoto {remote}",

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react'
 
 import type {
   CredentialMode,
@@ -15,6 +23,7 @@ import type {
 } from '../shared/types'
 import { apiGet, apiPost } from './api'
 import { DEFAULT_CREDENTIAL_MODE, DEFAULT_REMOTE_CONNECTION_PORT } from '../shared/types'
+import { moveHostId, type HostDropPosition } from '../shared/host-order'
 import { formatAuthority, remoteConnectionOrigin } from '../shared/remote-connection'
 import { workspaceMachineIdsToLoad } from '../shared/workspace-state'
 import { useI18n, type I18nKey } from './i18n'
@@ -894,6 +903,7 @@ export function WorkspacesView(props: {
   }) => Promise<void>
   onRemoveMachine: (machineId: string) => Promise<void>
   onSetMachineHidden: (machineId: string, hidden: boolean) => Promise<void>
+  onReorderMachines: (machineIds: string[]) => Promise<void>
   onSaveMachineConfig: (
     machineId: string,
     patch: {
@@ -917,6 +927,10 @@ export function WorkspacesView(props: {
   const [remoteWs, setRemoteWs] = useState<Record<string, RemoteWsState>>({})
   const [configDialogId, setConfigDialogId] = useState<string | undefined>(undefined)
   const [showHidden, setShowHidden] = useState(false)
+  const [draggingMachineId, setDraggingMachineId] = useState<string | undefined>(undefined)
+  const [hostDropTarget, setHostDropTarget] = useState<
+    { machineId: string; position: HostDropPosition } | undefined
+  >(undefined)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const busyMachineIds = new Set(props.busyMachineIds)
   const workspaceRequestsRef = useRef<Record<string, number>>({})
@@ -1039,6 +1053,75 @@ export function WorkspacesView(props: {
     )
   }
 
+  const persistHostOrder = (machineIds: string[]): void => {
+    const current = view.machines.map((machine) => machine.id)
+    if (machineIds.length === current.length && machineIds.every((id, index) => id === current[index])) return
+    void props.onReorderMachines(machineIds).catch((error: unknown) =>
+      props.onToast(error instanceof Error ? error.message : String(error)),
+    )
+  }
+
+  const clearHostDrag = (): void => {
+    setDraggingMachineId(undefined)
+    setHostDropTarget(undefined)
+  }
+
+  const handleHostDragStart = (event: DragEvent<HTMLElement>, machineId: string): void => {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('application/x-drw-host', machineId)
+    event.dataTransfer.setData('text/plain', machineId)
+    const card = event.currentTarget.closest('.drw-card')
+    if (card !== null) event.dataTransfer.setDragImage(card, 24, 24)
+    setDraggingMachineId(machineId)
+    setHostDropTarget(undefined)
+  }
+
+  const handleHostDragOver = (event: DragEvent<HTMLDivElement>, machineId: string): void => {
+    if (draggingMachineId === undefined) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    if (machineId === draggingMachineId) {
+      setHostDropTarget(undefined)
+      return
+    }
+    const rect = event.currentTarget.getBoundingClientRect()
+    const position: HostDropPosition = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    setHostDropTarget((current) =>
+      current?.machineId === machineId && current.position === position ? current : { machineId, position },
+    )
+  }
+
+  const handleHostDrop = (event: DragEvent<HTMLDivElement>, machineId: string): void => {
+    const sourceId = draggingMachineId ?? event.dataTransfer.getData('application/x-drw-host')
+    if (sourceId === '') return
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const position: HostDropPosition = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    clearHostDrag()
+    if (sourceId === machineId) return
+    persistHostOrder(moveHostId(view.machines.map((machine) => machine.id), sourceId, machineId, position))
+  }
+
+  const handleHostKeyDown = (event: KeyboardEvent<HTMLElement>, machineId: string, isHidden: boolean): void => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    event.preventDefault()
+    const group = view.machines
+      .filter((machine) => (machine.hidden === true) === isHidden)
+      .map((machine) => machine.id)
+    const index = group.indexOf(machineId)
+    const nearby = index + (event.key === 'ArrowDown' ? 1 : -1)
+    if (index === -1 || nearby < 0 || nearby >= group.length) return
+    const targetId = group[nearby]!
+    persistHostOrder(
+      moveHostId(
+        view.machines.map((machine) => machine.id),
+        machineId,
+        targetId,
+        event.key === 'ArrowDown' ? 'after' : 'before',
+      ),
+    )
+  }
+
   const renderMachineCard = (machine: MachineInfo & { status: MachineStatus }, isHidden: boolean): ReactElement => {
     const status = machine.status
     const busy = busyMachineIds.has(machine.id)
@@ -1072,11 +1155,45 @@ export function WorkspacesView(props: {
       metaParts.push(t('machine.envVars', { names: Object.keys(machine.envVars).join(', ') }))
     }
     if (machine.keepRunningRuntime === true) metaParts.push(t('machine.keepRunningRuntime'))
+    const dropPosition = hostDropTarget?.machineId === machine.id ? hostDropTarget.position : undefined
+    const cardClassName = [
+      'drw-card',
+      draggingMachineId === machine.id ? 'drw-card-dragging' : '',
+      dropPosition === undefined ? '' : `drw-card-drop-${dropPosition}`,
+    ]
+      .filter((part) => part !== '')
+      .join(' ')
     return (
-      <div className="drw-card" key={machine.id}>
+      <div
+        className={cardClassName}
+        key={machine.id}
+        onDragOver={(event) => handleHostDragOver(event, machine.id)}
+        onDrop={(event) => handleHostDrop(event, machine.id)}
+      >
         <div className="drw-card-head">
           <div style={{ minWidth: 0 }}>
             <div className="drw-card-title">
+              <span
+                className="drw-drag-handle"
+                draggable
+                role="button"
+                tabIndex={0}
+                aria-label={t('machine.dragHandle')}
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                title={t('machine.dragHandle')}
+                onDragStart={(event) => handleHostDragStart(event, machine.id)}
+                onDragEnd={clearHostDrag}
+                onKeyDown={(event) => handleHostKeyDown(event, machine.id, isHidden)}
+              >
+                <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true" focusable="false">
+                  <circle cx="3" cy="3" r="1.4" fill="currentColor" />
+                  <circle cx="9" cy="3" r="1.4" fill="currentColor" />
+                  <circle cx="3" cy="8" r="1.4" fill="currentColor" />
+                  <circle cx="9" cy="8" r="1.4" fill="currentColor" />
+                  <circle cx="3" cy="13" r="1.4" fill="currentColor" />
+                  <circle cx="9" cy="13" r="1.4" fill="currentColor" />
+                </svg>
+              </span>
               <span className="drw-dot" data-state={status.state} />
               <span>{machine.name}</span>
               <span className="drw-badge" data-tone={stateTone(status.state)}>

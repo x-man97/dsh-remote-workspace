@@ -128,6 +128,7 @@ export const ru: Record<keyof typeof zh, string> = {
   "machine.hide": "Скрыть",
   "machine.show": "Показать",
   "machine.hiddenBadge": "Скрыто",
+  "machine.dragHandle": "Перетащите, чтобы изменить порядок хостов (стрелки — вверх/вниз)",
   "machine.tabOpen": "Вкладка «Удаленное управление» открыта",
   "machine.remoteConnection": "Удаленное подключение: {url}",
   "machine.localToRemote": "локальный 127.0.0.1:{local} → удаленный {remote}",

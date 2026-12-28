@@ -146,6 +146,17 @@ export function registerRoutes(service: RemoteWorkspaceService, picker: LocalFil
       ),
     },
     {
+      path: `${ROUTE_PREFIX}/machines/order`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handler(async (_request, body, t) => {
+        if (!Array.isArray(body.machineIds) || body.machineIds.some((id) => typeof id !== 'string')) {
+          throw new ServiceError('INVALID_ARGUMENT', t('error.invalidArgument', { detail: 'machineIds' }))
+        }
+        return { machineIds: service.setMachineOrder(body.machineIds, t).map((machine) => machine.id) }
+      }),
+    },
+    {
       path: `${ROUTE_PREFIX}/machines/connection`,
       methods: ['POST'],
       requestBody: 'buffered',

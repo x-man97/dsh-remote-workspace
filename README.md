@@ -34,6 +34,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 
 - Manages hosts only, with no local workspace registry: `~/.ssh/config` auto-discovery + manual entries + WSL distributions on Windows.
 - Host card actions: Connect / Retry, Abort while connecting, Disconnect, Stop Remote Runtime, Configure..., Hide/Show (hidden hosts toggle), Remove (manual hosts only).
+- Host cards can be reordered by dragging the handle beside the title; the order is saved locally and survives refresh/restart. With the handle focused, `ArrowUp`/`ArrowDown` move the host, and hidden hosts keep their own order in the hidden section.
 - After connecting, the card lists remote DSH workspaces (read from remote `$DSH_HOME/storages/workspace.json`), each openable in a remote window.
 - Host "Configure..." dialog: SSH connection settings (display name, host, port, username, private key path, optional write-only password) plus per-host network and credential settings:
   - **npm network config**: `remote direct` (default) or `tunnel to local network`;
@@ -225,6 +226,7 @@ DeepSeek Harness 的远程工作区插件（DSH 0.4）：远端机器运行完�
 
 - 只维护主机，不维护本地工作区登记：`~/.ssh/config` 自动读取 + 手动登记 + Windows 本机 WSL 分发版自动发现。
 - 主机卡片操作：连接 / 重试、连接中「中断」、断开、停止远端运行时、配置...、隐藏 / 显示（「显示已隐藏的主机」）、移除（仅手动登记主机）。
+- 主机卡片可按住标题旁的拖动手柄拖动排序，顺序会保存在本机并在刷新/重启后保留；手柄聚焦时可用 `↑`/`↓` 方向键移动，已隐藏主机在隐藏区域内保持各自的顺序。
 - 连接后在卡片列出远端 DSH 已有工作区（读取远端 `$DSH_HOME/storages/workspace.json`），可直接在远端窗口打开。
 - 主机「配置...」弹窗：SSH 连接参数（显示名称、地址、端口、用户名、私钥路径、可选的只写密码）以及按主机配置的网络与凭据项：
   - **npm 网络配置**：远端直装（默认）/ 隧道到本地网络；

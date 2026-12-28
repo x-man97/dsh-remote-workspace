@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 
 import type { CredentialMode, MachineConnectionPatch, MachineStateView, RemoteConnectionConfig } from '../shared/types'
+import { applyHostOrder } from '../shared/host-order'
 import { hasRunningOperation, runningOperationMachineIds } from '../shared/operation-state'
 import { apiGet, apiPost } from './api'
 import { useI18n } from './i18n'
@@ -31,6 +32,7 @@ export function App(): ReactElement {
   const shell = useSyncExternalStore(subscribeShell, getShellState)
   const tab = shell.panelTab
   const setTab = setPanelTab
+  const machineOrderQueueRef = useRef<Promise<void>>(Promise.resolve())
 
   const refresh = useCallback(async () => {
     try {
@@ -132,6 +134,24 @@ export function App(): ReactElement {
       void apiPost('/connect/abort', { machineId })
         .then(() => refresh())
         .catch((error: unknown) => shellToast(messageOf(error)))
+    },
+    [refresh],
+  )
+  const onReorderMachines = useCallback(
+    (machineIds: string[]) => {
+      setView((current) =>
+        current === undefined ? current : { ...current, machines: applyHostOrder(current.machines, machineIds) },
+      )
+      const task = machineOrderQueueRef.current.then(async () => {
+        try {
+          await apiPost('/machines/order', { machineIds })
+        } catch (error) {
+          await refresh()
+          throw error
+        }
+      })
+      machineOrderQueueRef.current = task.catch(() => undefined)
+      return task
     },
     [refresh],
   )
@@ -253,6 +273,7 @@ export function App(): ReactElement {
             await apiPost('/machines/hidden', { machineId, hidden })
             await refresh()
           }}
+          onReorderMachines={onReorderMachines}
           onSaveMachineConfig={onSaveMachineConfig}
           overlayMachineIds={shell.tabs.map((item) => item.machineId)}
           externalUrls={shell.externalUrls}

@@ -112,11 +112,12 @@ export interface LocalStore {
   proxyPorts: JsonFile<Record<string, number>>
   credentialPorts: JsonFile<Record<string, number>>
   hiddenHosts: JsonFile<string[]>
+  hostOrder: JsonFile<string[]>
   hostOverrides: JsonFile<Record<string, HostOverride>>
   machineSecrets: JsonFile<Record<string, MachineSecretRecord>>
 }
 
-function normalizeHiddenHosts(raw: unknown): string[] {
+function normalizeHostIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   const ids = raw
     .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
@@ -231,7 +232,8 @@ export function createLocalStore(dataDir: string): LocalStore {
             )
           : {},
     ),
-    hiddenHosts: new JsonFile<string[]>(join(dataDir, 'hidden-hosts.json'), () => [], normalizeHiddenHosts),
+    hiddenHosts: new JsonFile<string[]>(join(dataDir, 'hidden-hosts.json'), () => [], normalizeHostIds),
+    hostOrder: new JsonFile<string[]>(join(dataDir, 'host-order.json'), () => [], normalizeHostIds),
     hostOverrides: new JsonFile<Record<string, HostOverride>>(
       join(dataDir, 'host-overrides.json'),
       () => ({}),

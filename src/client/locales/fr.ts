@@ -132,6 +132,7 @@ export const fr: Record<keyof typeof zh, string> = {
   "machine.hide": "Masquer",
   "machine.show": "Afficher",
   "machine.hiddenBadge": "Masqué",
+  "machine.dragHandle": "Faites glisser pour réordonner les hôtes (les flèches déplacent vers le haut ou le bas)",
   "machine.tabOpen": "Onglet Distant ouvert",
   "machine.remoteConnection": "Connexion à distance : {url}",
   "machine.localToRemote": "127.0.0.1 local : {local} → {remote} distant",

@@ -141,6 +141,7 @@ export const en: Record<keyof typeof zh, string> = {
   'machine.hide': 'Hide',
   'machine.show': 'Show',
   'machine.hiddenBadge': 'Hidden',
+  'machine.dragHandle': 'Drag to reorder hosts (arrow keys move up or down)',
   'machine.tabOpen': 'Remote tab open',
   'machine.remoteConnection': 'Remote connection: {url}',
   'machine.localToRemote': 'local 127.0.0.1:{local} → remote {remote}',

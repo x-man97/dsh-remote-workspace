@@ -136,6 +136,7 @@ export const zh = {
   'machine.hide': '隐藏',
   'machine.show': '显示',
   'machine.hiddenBadge': '已隐藏',
+  'machine.dragHandle': '拖动调整主机顺序（方向键可上移/下移）',
   'machine.tabOpen': '远端标签已打开',
   'machine.remoteConnection': '远程连接：{url}',
   'machine.localToRemote': '本地 127.0.0.1:{local} → 远端 {remote}',
