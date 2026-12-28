@@ -1,12 +1,20 @@
 import { useSyncExternalStore } from 'react'
 
+import { LOCALE_TAGS, normalizeLocale, type SupportedLocale } from '../shared/locales'
+import { de } from './locales/de'
 import { en } from './locales/en'
+import { es } from './locales/es'
+import { fr } from './locales/fr'
+import { ja } from './locales/ja'
+import { pt } from './locales/pt'
+import { ru } from './locales/ru'
 import { zh } from './locales/zh'
 
 export const I18N_NAMESPACE = 'dsh-remote-workspace'
 
 export type I18nKey = keyof typeof zh
 export type ClientTranslator = (key: I18nKey, params?: Record<string, unknown>) => string
+type LocaleDictionary = Record<I18nKey, string>
 
 interface LocaleSnapshotLike {
   active: string
@@ -21,9 +29,20 @@ export interface LocaleServiceLike {
 }
 
 let translator: ((key: string, params?: Record<string, unknown>) => string) | undefined
-let activeLocale = 'zh'
+let activeLocale: SupportedLocale = 'zh'
 let revision = 0
 const listeners = new Set<() => void>()
+
+const DICTIONARIES: Record<SupportedLocale, LocaleDictionary> = {
+  zh,
+  en,
+  ja,
+  es,
+  fr,
+  de,
+  ru,
+  pt,
+}
 
 function notify(): void {
   revision += 1
@@ -40,12 +59,15 @@ function readActive(locale: LocaleServiceLike): string {
   return activeLocale
 }
 
-/** Register the zh/en dictionaries on the DSH locale service; returns the owning-effect disposer. */
+/** Register all DSH-supported dictionaries on the locale service; returns the owning-effect disposer. */
 export function installI18n(locale: LocaleServiceLike): () => void {
-  const dispose = locale.register(I18N_NAMESPACE, { zh, en } as unknown as Record<string, Record<string, string>>)
+  const dispose = locale.register(
+    I18N_NAMESPACE,
+    DICTIONARIES as unknown as Record<string, Record<string, string>>,
+  )
   translator = locale.bind(I18N_NAMESPACE)
   const sync = (): void => {
-    activeLocale = readActive(locale)
+    activeLocale = normalizeLocale(readActive(locale), activeLocale)
     notify()
   }
   sync()
@@ -59,7 +81,7 @@ export function installI18n(locale: LocaleServiceLike): () => void {
 
 export function t(key: I18nKey, params?: Record<string, unknown>): string {
   if (translator !== undefined) return translator(key, params)
-  const template: string = zh[key] ?? key
+  const template: string = DICTIONARIES[activeLocale][key] ?? en[key] ?? zh[key] ?? key
   if (params === undefined) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match))
 }
@@ -71,10 +93,7 @@ export function activeLocaleId(): string {
 
 /** BCP 47 tag of the active locale for time formatting. */
 export function localeTag(): string {
-  const value = activeLocale.toLowerCase()
-  if (value === 'zh' || value.startsWith('zh-') || value.startsWith('zh_')) return 'zh-CN'
-  if (value === 'en' || value.startsWith('en-') || value.startsWith('en_')) return 'en-US'
-  return activeLocale
+  return LOCALE_TAGS[activeLocale]
 }
 
 function subscribe(listener: () => void): () => void {

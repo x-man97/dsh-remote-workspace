@@ -1,15 +1,12 @@
 import type { LocalBundleInfo, PluginRow, RemoteBundleInfo } from '../../shared/types.js'
+import { localeTextKeys } from '../../shared/locales.js'
 import type { HostLocale } from '../i18n.js'
-
-const ZH_KEYS = ['zh', 'zh-CN', 'zh_CN']
-const EN_KEYS = ['en', 'en-US', 'en_US']
 
 function pickText(value: unknown, locale: HostLocale = 'zh'): string | undefined {
   if (typeof value === 'string' && value !== '') return value
   if (value !== null && typeof value === 'object') {
     const record = value as Record<string, unknown>
-    const keys = locale === 'zh' ? [...ZH_KEYS, ...EN_KEYS] : [...EN_KEYS, ...ZH_KEYS]
-    for (const key of keys) {
+    for (const key of localeTextKeys(locale)) {
       const candidate = record[key]
       if (typeof candidate === 'string' && candidate !== '') return candidate
     }

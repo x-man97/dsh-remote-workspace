@@ -1,7 +1,7 @@
 import type { ConflictPolicy, OperationSnapshot, PlanResult, PluginRowStatus } from '../shared/types.js'
 import { requireWriteApproval } from './approval.js'
 import { ServiceError } from './errors.js'
-import { createTranslator, type HostLocale, type Translator } from './i18n.js'
+import { createTranslator, normalizeHostLocale, type HostLocale, type Translator } from './i18n.js'
 import type { PluginPlanInput, RemoteWorkspaceService } from './service.js'
 
 export type DefineTool = (options: Record<string, unknown>) => unknown
@@ -27,8 +27,7 @@ const WRITE_TOOL_TITLES: Record<string, string> = {
 
 function resolveHostLocale(): HostLocale {
   try {
-    const locale = Intl.DateTimeFormat().resolvedOptions().locale ?? ''
-    return locale.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+    return normalizeHostLocale(Intl.DateTimeFormat().resolvedOptions().locale ?? '')
   } catch {
     return 'zh'
   }

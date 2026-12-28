@@ -1,6 +1,6 @@
 import type { OperationSnapshot, PlanResult, PluginRow, Settings } from '../shared/types.js'
 import { ServiceError } from './errors.js'
-import { createTranslator, type HostLocale, type Translator } from './i18n.js'
+import { createTranslator, normalizeHostLocale, type HostLocale, type Translator } from './i18n.js'
 import type { PluginPlanInput, RemoteWorkspaceService } from './service.js'
 import { errorMessage } from './util.js'
 
@@ -15,8 +15,7 @@ const VALUE_OPTIONS = new Set(['--approve-builds'])
 
 function resolveHostLocale(): HostLocale {
   try {
-    const locale = Intl.DateTimeFormat().resolvedOptions().locale ?? ''
-    return locale.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+    return normalizeHostLocale(Intl.DateTimeFormat().resolvedOptions().locale ?? '')
   } catch {
     return 'zh'
   }

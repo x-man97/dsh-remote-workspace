@@ -453,7 +453,7 @@ window.dshDesktop?.windows?.list(): Promise<Array<{ windowId: string; key: strin
   - `main` keyed slot：面板 id `dsh-remote-workspace`，点击入口时 `ctx.layout.selectPanel('dsh-remote-workspace')`。
   - `settings.section`（及 `settings.section.icon`）：本地 DSH 设置中的「远程工作区」配置页（见 6.5），对标 `dsh-database-view` 的设置页注册方式。
 - 面板内两个页签：**工作区**、**远程插件**（顶部机器选择器在「远程插件」页签内）。
-- 文案通过 `locale` 服务注入中英文词典，跟随 DSH 语言设置。
+  - 文案通过 `locale` 服务注入 DSH 支持的全部语言词典（zh / en / ja / es / fr / de / ru / pt），跟随 DSH 语言设置；宿主侧按 `x-drw-locale` 请求头（工具/命令使用系统语言）选择词典并回退英文，插件 `locale/*.json` 元数据同步覆盖。
 
 ```mermaid
 flowchart TD

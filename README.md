@@ -116,9 +116,9 @@ Example:
 - Agent write tools go through DSH's one-shot approval gate (`danger-full-access` sessions run directly; missing/rejected approval fails closed). Tool and command arguments never accept passwords, keys, or tokens, and launch tokens never appear in tool/command output or logs.
 - In `local-proxy` mode, DeepSeek account tokens are only sent to the official `https://api.deepseek.com` origin; third-party providers are forwarded with their own per-protocol keys.
 
-**Internationalization (Chinese / English)**
+**Internationalization (all DSH languages)**
 
-- Client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages ship with Chinese and English dictionaries; the client follows "Settings → General → UI language" live and the host localizes output per the `x-drw-locale` request header.
+- Client UI, settings page, remote tab bar, and host-side operation steps/logs, plan previews and error messages ship with dictionaries for every language DSH supports: 简体中文, English, 日本語, Español, Français, Deutsch, Русский, Português. The client follows "Settings → General → UI language" live; host output follows the `x-drw-locale` request header (tools/commands use the system locale) with English fallback. Plugin metadata (`locale/*.json`) and localized DSH bundle metadata use the same language set.
 
 **Settings page (DSH Settings → Remote Workspace / the "Settings" tab in the panel)**
 
@@ -307,9 +307,9 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 - agent 写工具受 DSH 一次性审批门槛约束（`danger-full-access` 会话直接执行，审批缺失/被拒即 fail-closed）；工具与命令参数不接受密码、密钥或 token，启动 token 不进入工具/命令输出与日志。
 - `local-proxy` 模式下 DeepSeek 账号 token 只发往官方 `https://api.deepseek.com` 源站；第三方模型提供商按对应协议注入各自密钥后转发。
 
-**多语言（中 / 英）**
+**多语言（支持 DSH 的全部语言）**
 
-- 客户端界面、设置页、远端标签栏，以及宿主侧操作步骤/日志、计划预览与错误提示均提供中英文词典；客户端跟随「设置 → 通用 → 界面语言」即时切换，宿主侧按请求头 `x-drw-locale` 输出对应语言文案。
+- 客户端界面、设置页、远端标签栏，以及宿主侧操作步骤/日志、计划预览与错误提示均提供 DSH 支持的全部语言词典：简体中文、English、日本語、Español、Français、Deutsch、Русский、Português。客户端跟随「设置 → 通用 → 界面语言」即时切换；宿主侧按请求头 `x-drw-locale` 输出对应语言（工具/命令使用系统语言），缺失时回退英文。插件元数据（`locale/*.json`）与 DSH 本地化 bundle 元数据同样覆盖这些语言。
 
 **设置页（DSH 设置 → 远程工作区 / 面板「设置」页签）**
 
