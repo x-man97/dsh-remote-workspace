@@ -18,20 +18,20 @@ export function makePaths(root) {
     profileName: 'remote',
     runFile: at('run', 'remote.json'),
     logFile: at('logs', 'runtime.log'),
-    dshVersion: '0.3.0-rc.3',
+    dshVersion: '0.4.0-rc.1',
   }
 }
 
 export function makeRuntime(root) {
   return {
-    version: '0.3.0-rc.3',
+    version: '0.4.0-rc.1',
     nodePath: posix.join(root, 'nodebin', 'node'),
     nodeBinDir: posix.join(root, 'nodebin'),
     npmCommand: 'npm',
-    appDir: posix.join(root, 'runtime', 'dsh-0.3.0-rc.3'),
-    dshBin: posix.join(root, 'runtime', 'dsh-0.3.0-rc.3', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
-    pnpmWrapper: posix.join(root, 'runtime', 'dsh-0.3.0-rc.3', 'bin', 'pnpm'),
-    runtimeBinDir: posix.join(root, 'runtime', 'dsh-0.3.0-rc.3', 'bin'),
+    appDir: posix.join(root, 'runtime', 'dsh-0.4.0-rc.1'),
+    dshBin: posix.join(root, 'runtime', 'dsh-0.4.0-rc.1', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
+    pnpmWrapper: posix.join(root, 'runtime', 'dsh-0.4.0-rc.1', 'bin', 'pnpm'),
+    runtimeBinDir: posix.join(root, 'runtime', 'dsh-0.4.0-rc.1', 'bin'),
     nodeSource: 'system',
   }
 }

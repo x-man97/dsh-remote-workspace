@@ -84,7 +84,7 @@ async function setup() {
     tunnel: {},
     run: {
       pid: 1,
-      version: '0.3.0-rc.3',
+      version: '0.4.0-rc.1',
       remotePort: 40000,
       localPort: 50000,
       launchUrl: 'http://127.0.0.1:40000/?token=t',
@@ -92,7 +92,7 @@ async function setup() {
       startedAt: '2026-12-18T00:00:00.000Z',
     },
     paths: makePaths('/remote/demo'),
-    runtime: { version: '0.3.0-rc.3' },
+    runtime: { version: '0.4.0-rc.1' },
     api,
   })
   return {

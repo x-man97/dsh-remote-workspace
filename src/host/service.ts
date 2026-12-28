@@ -83,6 +83,7 @@ import {
 import { readSshConfigHosts } from './ssh/ssh-config.js'
 import { SshTransport, type SshTarget } from './ssh/transport.js'
 import { createLocalStore, normalizeSettings, type HostOverride, type LocalStore } from './store.js'
+import { parseRemoteWorkspaces } from './workspace-storage.js'
 import { collectDataPlan, packageDataRoots, syncDataToRemote } from './sync/data.js'
 import { readLocalPatchEntries, syncConfigToRemote } from './sync/config.js'
 import type { RemoteTransport } from './transport.js'
@@ -736,40 +737,7 @@ export class RemoteWorkspaceService {
     } catch {
       return []
     }
-    try {
-      const parsed = JSON.parse(raw) as {
-        global?: { workspaceIds?: unknown }
-        tables?: { workspaces?: Record<string, unknown> }
-      }
-      const table = (parsed.tables?.workspaces ?? {}) as Record<
-        string,
-        { path?: unknown; title?: unknown; sessionIds?: unknown; updatedAt?: unknown }
-      >
-      const ordered = Array.isArray(parsed.global?.workspaceIds)
-        ? parsed.global.workspaceIds.filter((id): id is string => typeof id === 'string')
-        : []
-      for (const id of Object.keys(table)) if (!ordered.includes(id)) ordered.push(id)
-      const list: RemoteWorkspaceInfo[] = []
-      for (const id of ordered) {
-        const record = table[id]
-        if (record === null || typeof record !== 'object') continue
-        const path = typeof record.path === 'string' ? record.path : ''
-        const title =
-          typeof record.title === 'string' && record.title !== ''
-            ? record.title
-            : (path.split('/').filter((part) => part !== '').pop() ?? id)
-        list.push({
-          id,
-          title,
-          path,
-          sessionCount: Array.isArray(record.sessionIds) ? record.sessionIds.length : 0,
-          ...(typeof record.updatedAt === 'string' ? { updatedAt: record.updatedAt } : {}),
-        })
-      }
-      return list
-    } catch {
-      return []
-    }
+    return parseRemoteWorkspaces(raw)
   }
 
   // ── operations ──────────────────────────────────────────────────────────

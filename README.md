@@ -6,7 +6,7 @@
 
 **English** · [简体中文](#简体中文)
 
-Remote Workspaces for DeepSeek Harness (v0.3): the remote machine runs the full DSH runtime, the local side manages hosts and renders the remote UI. The local page reads locally installed plugins and can install them to the remote via npm with one click, optionally syncing plugin configuration and data. Model credentials (DeepSeek API key or local DeepSeek account sign-in, plus third-party providers) can be proxied from this machine without leaving it. The local agent can drive the same control plane through 13 `remote_*` tools, and users can use the `/remote-workspace` slash command from the composer.
+Remote Workspaces for DeepSeek Harness (DSH 0.4): the remote machine runs the full DSH runtime, the local side manages hosts and renders the remote UI. The local page reads locally installed plugins and can install them to the remote via npm with one click, optionally syncing plugin configuration and data. Model credentials (DeepSeek API key or local DeepSeek account sign-in, plus third-party providers) can be proxied from this machine without leaving it. The local agent can drive the same control plane through 13 `remote_*` tools, and users can use the `/remote-workspace` slash command from the composer.
 
 Design doc (Chinese): [docs/design.md](docs/design.md).
 Remote file upload/download bridge, DSH Desktop companion capability spec and Windows manual acceptance guide (Chinese): [docs/remote-file-transfer.md](docs/remote-file-transfer.md).
@@ -15,7 +15,7 @@ Remote file upload/download bridge, DSH Desktop companion capability spec and Wi
 
 ### Requirements
 
-- Local DSH `>= 0.3.0-rc.3` (Desktop or Web profile; Desktop recommended for the overlay multi-tab window).
+- Local DSH `^0.4.0-rc.1` (Desktop or Web profile; Desktop recommended for the overlay multi-tab window).
 - Remote host: Linux or macOS reachable over SSH. On a Windows local host, local WSL distributions are discovered automatically (no sshd needed).
 - Development: Node.js `>= 22`.
 
@@ -197,7 +197,7 @@ MIT
 
 ## 简体中文
 
-DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整的 DSH 运行时，本地只做主机管理与远端 UI 渲染。本地页面读取本地已安装插件，可一键通过 npm 安装到远端并可选同步插件配置与数据；模型凭据（DeepSeek API Key 或本地 DeepSeek 账号登录，以及第三方模型提供商）可经本机代理提供，真实凭据不出本机。本地 agent 可通过 13 个 `remote_*` 工具驱动同一套控制面，用户也可在输入框使用 `/remote-workspace` 命令。
+DeepSeek Harness 的远程工作区插件（DSH 0.4）：远端机器运行完整的 DSH 运行时，本地只做主机管理与远端 UI 渲染。本地页面读取本地已安装插件，可一键通过 npm 安装到远端并可选同步插件配置与数据；模型凭据（DeepSeek API Key 或本地 DeepSeek 账号登录，以及第三方模型提供商）可经本机代理提供，真实凭据不出本机。本地 agent 可通过 13 个 `remote_*` 工具驱动同一套控制面，用户也可在输入框使用 `/remote-workspace` 命令。
 
 设计文档见 [docs/design.md](docs/design.md)。
 远端文件上传/下载桥接、DSH Desktop 配套能力说明与 Windows 手动验收见 [docs/remote-file-transfer.md](docs/remote-file-transfer.md)。
@@ -206,7 +206,7 @@ DeepSeek Harness 的远程工作区插件（v0.3）：远端机器运行完整�
 
 ### 环境要求
 
-- 本地 DSH `>= 0.3.0-rc.3`（Desktop 或 Web profile；桌面端推荐，用于浮层多标签窗口）。
+- 本地 DSH `^0.4.0-rc.1`（Desktop 或 Web profile；桌面端推荐，用于浮层多标签窗口）。
 - 远端主机：可通过 SSH 访问的 Linux 或 macOS；Windows 本机会自动发现本机 WSL 分发版（无需 sshd）。
 - 开发：Node.js `>= 22`。
 

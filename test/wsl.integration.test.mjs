@@ -8,7 +8,7 @@
  * Optional env vars:
  *   DRW_WSL_IT_ROOT       isolated managed root inside the distro (default ~/.dsh-remote-workspace-wsl-it)
  *   DRW_WSL_IT_PROFILE    profile name (default remote)
- *   DRW_WSL_IT_DSH_VERSION remote DSH version to provision (default 0.3.0-rc.3)
+ *   DRW_WSL_IT_DSH_VERSION remote DSH version to provision (default 0.4.0-rc.1)
  *   DRW_WSL_IT_LOCALE     host locale (default en)
  *
  * First run provisions Node/DSH inside the isolated root and can take several minutes.

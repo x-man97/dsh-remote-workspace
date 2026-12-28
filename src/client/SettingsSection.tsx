@@ -189,7 +189,7 @@ export function SettingsSection(props: { embedded?: boolean; onSaved?: (settings
               className="drw-input drw-mono"
               value={settings.dshVersionOverride}
               onChange={(event) => update('dshVersionOverride', event.target.value)}
-              placeholder="0.3.0-rc.3"
+              placeholder="0.4.0-rc.1"
             />
           </div>
         </div>

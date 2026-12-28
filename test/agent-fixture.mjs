@@ -102,10 +102,18 @@ export async function setupAgent(options = {}) {
     tables: {
       workspaces: {
         'ws-1': {
-          path: '/home/u/proj',
           title: 'proj',
+          defaultEnvironmentId: 'env-1',
           sessionIds: ['s1', 's2'],
+          createdAt: '2026-12-17T00:00:00.000Z',
           updatedAt: '2026-12-18T00:00:00.000Z',
+        },
+      },
+      environments: {
+        'env-1': {
+          resources: [{ kind: 'dir', path: '/home/u/proj' }],
+          createdAt: '2026-12-17T00:00:00.000Z',
+          updatedAt: '2026-12-17T00:00:00.000Z',
         },
       },
     },
@@ -145,7 +153,7 @@ export async function setupAgent(options = {}) {
   }
   const run = {
     pid: 1,
-    version: '0.3.0-rc.4',
+    version: '0.4.0-rc.1',
     remotePort: 40000,
     localPort: 50000,
     launchUrl: 'http://127.0.0.1:40000/?token=tok-secret',
@@ -159,13 +167,13 @@ export async function setupAgent(options = {}) {
       updatedAt: Date.now(),
       localPort: 50000,
       remotePort: 40000,
-      runtimeVersion: '0.3.0-rc.4',
+      runtimeVersion: '0.4.0-rc.1',
     },
     transport,
     tunnel,
     run,
     paths,
-    runtime: { version: '0.3.0-rc.4' },
+    runtime: { version: '0.4.0-rc.1' },
     api,
   })
 

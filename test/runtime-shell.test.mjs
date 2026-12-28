@@ -65,7 +65,7 @@ test('WSL (setsid -f): detached runtime survives, writes dsh web, and stops clea
     assert.equal(info.remotePort, 41234)
     assert.equal(info.token, 'tok-abc')
     assert.equal(info.localPort, 56123)
-    assert.equal(info.version, '0.3.0-rc.3')
+    assert.equal(info.version, '0.4.0-rc.1')
     assert.ok(info.pidFile?.startsWith(`${paths.runDir}/`))
     const logText = await readFile(paths.logFile, 'utf8')
     assert.match(logText, /dsh web: http:\/\/127\.0\.0\.1:41234\/\?token=tok-abc/)

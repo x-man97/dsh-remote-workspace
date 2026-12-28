@@ -586,12 +586,12 @@ records:
       token: 'dsh-account-token',
       issuer: 'https://platform.deepseek.com',
     })
-    assert.deepEqual(resolveLocalDeepSeekCredential(localHome, { clientVersion: '0.3.0-rc.3' }), {
+    assert.deepEqual(resolveLocalDeepSeekCredential(localHome, { clientVersion: '0.4.0-rc.1' }), {
       kind: 'account',
       headers: {
         'x-dsh-auth-token': 'dsh-account-token',
         'x-client-platform': 'web',
-        'x-client-version': '0.3.0-rc.3',
+        'x-client-version': '0.4.0-rc.1',
       },
       source: 'account',
     })
@@ -692,7 +692,7 @@ records:
 `,
     )
     proxy = new LocalCredentialProxy(localHome, en, profileDir, {
-      dshVersion: '0.3.0-rc.3',
+      dshVersion: '0.4.0-rc.1',
       inferenceOrigin: upstreamBase,
     })
     await proxy.start()
@@ -712,12 +712,12 @@ records:
     assert.equal(last.url, '/anthropic/v1/messages')
     assert.equal(last.headers['x-dsh-auth-token'], 'dsh-account-token')
     assert.equal(last.headers['x-client-platform'], 'web')
-    assert.equal(last.headers['x-client-version'], '0.3.0-rc.3')
+    assert.equal(last.headers['x-client-version'], '0.4.0-rc.1')
     assert.equal(last.headers['x-api-key'], undefined)
     assert.equal(last.body, '{"model":"deepseek-flash"}')
 
     // Account tokens never go to a non-official origin: default inferenceOrigin rejects the loopback upstream.
-    otherProxy = new LocalCredentialProxy(localHome, en, profileDir, { dshVersion: '0.3.0-rc.3' })
+    otherProxy = new LocalCredentialProxy(localHome, en, profileDir, { dshVersion: '0.4.0-rc.1' })
     await otherProxy.start()
     response = await httpJsonRequest(otherProxy.port, '/deepseek/v1/messages', { method: 'POST' })
     assert.equal(response.status, 502)

@@ -10,7 +10,7 @@ import { RemoteWorkspaceService } from '../lib/host/service.js'
 import { FakeTransport } from './helpers.mjs'
 
 const en = createTranslator('en')
-const DSH_VERSION = '0.3.0-rc.3'
+const DSH_VERSION = '0.4.0-rc.1'
 const REMOTE_HOME = '/home/drw-test'
 const REMOTE_ROOT = `${REMOTE_HOME}/.dsh-remote-workspace`
 const RUN_FILE = `${REMOTE_ROOT}/run/remote.json`

@@ -18,7 +18,7 @@ export function parseNodeVersion(text: string): [number, number, number] | undef
   return [Number(match[1]), Number(match[2]), Number(match[3])]
 }
 
-/** DSH 0.3 requires Node `^24.22.3 || >=26.13.1`. */
+/** DSH 0.4 requires Node `^24.22.3 || >=26.13.1`. */
 export function nodeSatisfies(min24Minor = 22, min24Patch = 3): (versionText: string) => boolean {
   return (versionText: string): boolean => {
     const parsed = parseNodeVersion(versionText)

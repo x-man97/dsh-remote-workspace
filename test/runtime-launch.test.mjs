@@ -52,7 +52,7 @@ test('buildWslStartScript detaches via setsid -f with start-stop-daemon fallback
   })
   assert.match(script, /: > '\/remote\/ro ot '\\''x'\\''\/logs\/runtime\.log'/)
   assert.match(script, /rm -f '\/remote\/ro ot '\\''x'\\''\/run\/runtime-11111111-2222-4333-8444-555555555555\.pid'/)
-  assert.match(script, /export PATH='\/remote\/ro ot '\\''x'\\''\/runtime\/dsh-0\.3\.0-rc\.3\/bin':'\/remote\/ro ot '\\''x'\\''\/nodebin':\/usr\/local\/bin:\/usr\/bin:\/bin:"\$PATH";/)
+  assert.match(script, /export PATH='\/remote\/ro ot '\\''x'\\''\/runtime\/dsh-0\.4\.0-rc\.1\/bin':'\/remote\/ro ot '\\''x'\\''\/nodebin':\/usr\/local\/bin:\/usr\/bin:\/bin:"\$PATH";/)
   assert.match(script, /command -v setsid >\/dev\/null 2>&1 && setsid -f true >\/dev\/null 2>&1/)
   assert.match(script, /DRW_LAUNCH=setsid-f/)
   assert.match(script, /setsid -f \/bin\/sh -c '/)
@@ -99,7 +99,7 @@ test('startRuntime (SSH) keeps the nohup launch flow and writes run/remote.json'
     t: en,
   })
   assert.equal(info.pid, 1234)
-  assert.equal(info.version, '0.3.0-rc.3')
+  assert.equal(info.version, '0.4.0-rc.1')
   assert.equal(info.remotePort, 43210)
   assert.equal(info.localPort, 50555)
   assert.equal(info.launchUrl, 'http://127.0.0.1:43210/?token=tok-ssh')
@@ -421,7 +421,7 @@ test('stopRuntime kills the recorded PID and removes run/remote.json and pidfile
     paths.runFile,
     JSON.stringify({
       pid: 777,
-      version: '0.3.0-rc.3',
+      version: '0.4.0-rc.1',
       remotePort: 40000,
       localPort: 50562,
       launchUrl: 'http://127.0.0.1:40000/?token=t',
@@ -456,7 +456,7 @@ test('stopRuntime (SSH) script is unchanged apart from the optional pidfile remo
     paths.runFile,
     JSON.stringify({
       pid: 321,
-      version: '0.3.0-rc.3',
+      version: '0.4.0-rc.1',
       remotePort: 40000,
       localPort: 50563,
       launchUrl: 'http://127.0.0.1:40000/?token=t',

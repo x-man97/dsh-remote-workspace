@@ -2,7 +2,7 @@
 
 本文是 [docs/design.md](design.md) §7.6（目标 G6）的实现级设计：在本地 DSH 宿主中为 `dsh-remote-workspace` 注册一组 agent 工具（`remote_*`）和 `/remote-workspace` slash 命令（不设短别名），让模型与用户都能通过对话驱动远程工作区、远程插件管理与操作队列。
 
-> 基线：DSH `0.3.0-rc.4`（本机桌面安装包解包核对：`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-commands`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/dsh-sandbox-policy`、`@deepseek-ai/dsh-plugin-manager`）；插件版本 v0.2.x 的宿主服务与本地 HTTP API。
+> 基线：DSH `0.4.0-rc.1`（本机桌面安装包解包核对：`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-commands`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/dsh-sandbox-policy`、`@deepseek-ai/dsh-plugin-manager`）；插件版本 v0.2.x 的宿主服务与本地 HTTP API。
 > 原则：**工具、slash 命令、本地页面三者共用同一个 `RemoteWorkspaceService` 与同一套 Plan/操作队列/审批约束**，不复制业务逻辑，不通过回环 HTTP 自调用。
 
 ## 1. 目标与范围
@@ -22,9 +22,9 @@
 - 富交互卡片/分步进度流：slash 命令只有最终文本（`{kind, text}`），长操作通过操作队列 + `/remote-workspace ops` 查看。
 - 远端运行时内注册工具/命令：托管运行时中的本插件不得暴露控制面（见 §2.5）。
 
-## 2. 宿主机能力核对（DSH 0.3.0-rc.4）
+## 2. 宿主机能力核对（DSH 0.4.0-rc.1）
 
-以下接口均为 rc.4 源码核对结果，实现时需保持可选注入与降级。
+以下接口均为 0.4.0-rc.1 源码核对结果，实现时需保持可选注入与降级。
 
 ### 2.1 工具（`@deepseek-ai/dsh-tools`）
 

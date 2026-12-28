@@ -61,7 +61,7 @@ function httpRequest(
 }
 
 /**
- * Client for the remote DSH 0.3 authenticated API, reached through the local tunnel.
+ * Client for the remote DSH authenticated API, reached through the local tunnel.
  * It exchanges the launch token for a Cookie once, then speaks the Connection RPC envelope.
  */
 export class RemoteApi {

@@ -1,10 +1,11 @@
 # dsh-remote-workspace 设计文档
 
-> 状态：草案 v0.3（2026-12-17）
-> 目标宿主：DeepSeek Harness 0.3.x（当前核对版本 0.3.0-rc.3）
+> 状态：草案 v0.3.1（2026-12-28）
+> 目标宿主：DeepSeek Harness 0.4.x（当前核对版本 0.4.0-rc.1）
 > 范围：本地控制器插件（本仓库）+ 远端托管 DSH Server（隔离根，对标 VS Code Server）
 >
 > 修订记录：
+> - v0.3.1 适配 DSH 0.4.0：workspace 存储升级到 v3，工作区主目录改由默认环境的 `resources` 读取，并保留 0.3 的 v2 回退；同步本地/托管远端默认 DSH 版本为 0.4.0-rc.1。
 > - v0.3 窗口形态设计：每远程端一个窗口（`machineId` 单例）。桌面原生独立窗口（`app-window`）列为能力就绪后的首选，已核对当前桌面壳缺口并给出上游桥建议契约（5.2.1）；当前版本桌面降级为主窗口内浮层多标签（每端独立 webview + partition 常驻），系统浏览器独立窗口作为可选；设置页新增窗口形态与窗口粒度选项。
 > - v0.2 按评审确认：远端采用对标 VS Code Server 的隔离根（独立 `DSH_HOME`，不读写远端原生 `~/.dsh`）；模型凭据来源等在设置页提供选项；冲突与批量删除默认保留远端、均提供选择；数据同步支持 SQLite 一致性导出；v1 提供 agent 工具与 slash 命令。
 > - v0.1 初稿。
@@ -57,7 +58,7 @@ DSH 的 Host、Client 插件与数据都绑定在同一个 profile 上。用户�
 
 ## 2. 调研结论与约束
 
-以下结论来自对 DSH 0.3.0-rc.3 桌面安装包（`app.asar` 内 `@deepseek-ai/*` 包源码与 README）、本机 `~/.dsh` 目录布局以及社区插件 `dsh-remote-explorer@0.9.0`、`dsh-remote-workspace`、`dsh-remote-workspaces` 的核对。
+以下结论来自对 DSH 0.3.0-rc.3 与 0.4.0-rc.1 桌面安装包（`app.asar` 内 `@deepseek-ai/*` 包源码与 README）、本机 `~/.dsh` 目录布局以及社区插件 `dsh-remote-explorer@0.9.0`、`dsh-remote-workspace`、`dsh-remote-workspaces` 的核对；2026-12-28 针对 0.4.0-rc.1 复核了插件注册接口、workspace 存储 v3 与运行时版本要求。
 
 ### 2.1 DSH 运行模型
 
@@ -216,7 +217,7 @@ flowchart LR
 ### 4.2 运行时来源与版本对齐
 
 - **目标版本** = 本地 DSH 版本（从本地运行时 `@deepseek-ai/dsh/package.json` 或 `DSH_CLIENT_VERSION` 读取；可在插件设置中按机器覆盖）。
-- **Node 要求**：DSH 0.3.0-rc.3 的 engines 为 `^24.22.3 || >=26.13.1`。远端 Node 不满足时安装托管 Node（优先镜像源；校验 SHASUMS256）。
+- **Node 要求**：DSH 0.4.0-rc.1 的 engines 为 `^24.22.3 || >=26.13.1`；其桌面安装包内置 Node 24.22.3、pnpm 11.28.5。远端 Node 不满足时安装托管 Node（优先镜像源；校验 SHASUMS256）。
 - **查找顺序**：只用托管运行时 `runtime/<targetVersion>/dsh`；存在且版本匹配直接复用，否则安装到托管目录。不复用远端 PATH 上的 `dsh`（其模块解析、profile 与数据位置不一定在我们的托管根内，破坏隔离）。
 - **旧版本清理**：升级到新 `targetVersion` 并验证可用后，清理旧 `runtime/<version>/`，默认每台机器保留最近 2 个版本；正在运行或被 `run/remote.json` 引用的版本受保护。
 - **pnpm**：远端插件安装依赖 pnpm（版本跟随本地 DSH 运行时 `versions.json`，如 11.28.5）；缺失时安装到托管目录并注入 PATH。
@@ -474,7 +475,7 @@ flowchart TD
 ### 6.2 工作区页签（仅维护主机）
 
 - **机器**：解析 `~/.ssh/config` 的 `Host` 别名（只读展示）+ 手动登记（host、port、user、私钥路径）；卡片展示状态徽标（未连接 / 检查中 / 准备运行时 / 启动 / 建立隧道 / 已连接 / 失败）、地址与本地/远端端口、DSH 版本；操作：`连接` / `重试连接`、`断开`、`停止远端运行时`、`打开远端窗口`，手动登记机器可`移除`。
-- **不维护本地工作区登记**：没有「新建远程工作区」表单和本地工作区文件；工作区只存在于远端 DSH。连接成功后读取远端 `$DSH_HOME/storages/workspace.json`（SFTP），在主机卡片中列出远端已有工作区（标题、路径、会话数），点击`打开`即打开该主机的远端窗口（每台机器单例标签/窗口，聚焦已有）。
+- **不维护本地工作区登记**：没有「新建远程工作区」表单和本地工作区文件；工作区只存在于远端 DSH。连接成功后读取远端 `$DSH_HOME/storages/workspace.json`（SFTP），在主机卡片中列出远端已有工作区（标题、路径、会话数），点击`打开`即打开该主机的远端窗口（每台机器单例标签/窗口，聚焦已有）。DSH 0.4 的存储为 v3：`tables.workspaces[id].defaultEnvironmentId` 指向 `tables.environments[envId]`，主目录取 `resources` 中第一个 `{ kind: 'dir', path }`；解析同时保留 0.3（v2）直接读取 `workspace.path` 的回退。
 - 未连接时只显示「连接后显示远端已有的工作区。」；读取失败提供重试；远端暂无工作区时提示在远端窗口的 Workspaces 中添加。
 
 ### 6.3 远程插件页签
@@ -1063,7 +1064,7 @@ flowchart TD
 
 ## 15. 参考资料
 
-- DSH 0.3.0-rc.3 内置包文档（本地解包自查）：`dsh-plugin-manager`、`dsh-client-ui-plugin-manager`、`dsh-host-plugin-inventory`、`dsh-client-connection`、`dsh-api-gateway`、`dsh-client-modules`、`dsh-host-authentication-token`、`dsh-web-app`、`dsh-api-workspace-controller`、`dsh-home-paths`、`dsh-exec-host-ssh`、`dsh-client-ui-layout`。
+- DSH 0.4.0-rc.1 内置包文档（本地解包自查）：`dsh-plugin-manager`、`dsh-client-ui-plugin-manager`、`dsh-host-plugin-inventory`、`dsh-client-connection`、`dsh-api-gateway`、`dsh-client-modules`、`dsh-host-authentication-token`、`dsh-web-app`、`dsh-api-workspace-controller`、`dsh-workspace`、`dsh-home-paths`、`dsh-exec-host-ssh`、`dsh-client-ui-layout`、`dsh-client-ui-slots`。
 - `dsh-remote-explorer@0.9.0`（btsd321）：README、`src/plugin/*`（路由与监督器）、`src/provision/plugin-store.ts`、`src/provision/profile-writer.ts`、`src/plugin-client/remote-window.tsx`（桌面 webview 浮层）、`src/handoff/protocol.ts`、`src/credential/tunnel-proxy.ts`（凭据代理参考）。
 - VS Code Remote-SSH 与 VS Code Server 的远端目录模型（`~/.vscode-server/` 下的 server、extensions、data 隔离布局）。
 - SQLite `VACUUM INTO` 一致性备份语义；Node.js 内置 `node:sqlite`。

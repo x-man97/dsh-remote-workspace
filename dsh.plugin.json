@@ -6,7 +6,7 @@
   "icon": "./icon.svg",
   "description": "Remote workspaces for DeepSeek Harness: remote DSH server runtime, local rendering, remote plugin management and config/data sync.",
   "engines": {
-    "dsh": ">=0.3.0-rc.3"
+    "dsh": "^0.4.0-rc.1"
   },
   "contributes": {
     "tools": [
